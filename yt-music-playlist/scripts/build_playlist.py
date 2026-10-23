@@ -33,6 +33,14 @@ Plan file format (JSON):
   ],
   "vocal_ok": ["Artist - Title"]
 }
+A track entry is an "Artist - Title" string, or an object:
+  {"query": "Artist - Title", "videoId": "DUsUQCrXYYY"}   pin an exact track
+  {"query": "Artist - Title", "album": "...", "duration": "4:39"}   search hints
+Every resolved track is checked against its query (artist and title, accents
+and "(Remaster)"/"(feat. ...)" ignored). A MISMATCH is a blocking issue; pin
+the intended videoId to fix or explicitly accept it. A successful create or
+sync writes the resolved videoIds back into the plan file (--pin does so on
+a dry-run), so later runs and syncs use exactly the same tracks.
 "phases" and "segments" are accepted interchangeably as the top-level key.
 Segment names must match a --protocol's segments, if one was given.
 "target_seconds" on a phase entry overrides the protocol's target for that
@@ -43,6 +51,7 @@ Usage:
     python3 build_playlist.py --protocol protocol.json --plan plan.json --dry-run
     python3 build_playlist.py --protocol protocol.json --plan plan.json --dry-run --no-lyrics-check
     python3 build_playlist.py --protocol protocol.json --plan plan.json --dry-run --no-audio-check
+    python3 build_playlist.py --protocol protocol.json --plan plan.json --dry-run --pin
     python3 build_playlist.py --protocol protocol.json --plan plan.json
     python3 build_playlist.py --show PLxxxx
     python3 build_playlist.py --protocol protocol.json --sync PLxxxx --plan plan.json --dry-run
@@ -71,6 +80,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import date
@@ -87,8 +97,11 @@ from ytm import (
     is_likely_vocal_title,
     load_exclude_list,
     load_exclude_tracks,
+    VIDEO_ID_RE,
+    entry_label,
+    normalize_entry,
     remove_from_exclude_list,
-    resolve_track,
+    resolve_entry,
 )
 
 
@@ -120,7 +133,8 @@ AUDIO_POLICY_DEFAULTS = {
     "playback_normalization_lufs": -14.0,
 }
 
-BLOCKING_MARKERS = ("NOT FOUND", "ALREADY USED", "DUPLICATE", "TOTAL", "STARTS AT/AFTER BOUNDARY", "HAS VOCALS")
+BLOCKING_MARKERS = ("NOT FOUND", "ALREADY USED", "DUPLICATE", "TOTAL", "STARTS AT/AFTER BOUNDARY", "HAS VOCALS",
+                    "MISMATCH", "INVALID ENTRY")
 
 
 def load_protocol(path: str | None) -> dict:
@@ -192,9 +206,14 @@ def cmd_remove_exclude(exclude_dir: str, playlist_ids: list[str]) -> int:
 
 def cmd_add_exclude_track(client, exclude_dir: str, queries: list[str]) -> int:
     for q in queries:
-        track = resolve_track(client, q)
+        track = resolve_entry(client, {"videoId": q} if VIDEO_ID_RE.match(q) else q)
         if track is None:
             print(f"NOT FOUND (not added): {q!r}")
+            continue
+        if track["match"]["status"] == "mismatch":
+            print(f"MISMATCH (not added): {q!r} resolved to {_resolved_name(track)} "
+                  f"[{track['videoId']}]: {'; '.join(track['match']['problems'])}. "
+                  "Pass the intended track's videoId instead.")
             continue
         name = f"{track['artist']} - {track['title']}"
         add_to_exclude_tracks(exclude_dir, track["videoId"], name, track.get("duration_seconds"))
@@ -262,7 +281,7 @@ def _apply_vocal_checks(
 
     for phase, track in all_tracks:
         label = f"{track['artist']} - {track['title']!r} at {format_mmss(track['start_seconds'])}"
-        override = track.get("query") in vocal_ok_queries
+        override = track.get("query") in vocal_ok_queries or track["videoId"] in vocal_ok_queries
         allowed_vocal_slot = _in_vocal_exception_slot(track, last_track, vocal_policy)
 
         has_lyrics = check_vocals(client, track["videoId"]) if check_lyrics and track["videoId"] else None
@@ -327,7 +346,7 @@ def _apply_audio_checks(
             feats = track["audio"]
             verdict = voice_verdict(track["videoId"], f"{track['artist']} - {track['title']}",
                                     track["duration_seconds"])
-            if (track.get("query") in vocal_ok_queries or verdict == "ok"
+            if (track.get("query") in vocal_ok_queries or track["videoId"] in vocal_ok_queries or verdict == "ok"
                     or _in_vocal_exception_slot(track, last_track, vocal_policy)):
                 continue
             url = f"https://www.youtube.com/watch?v={track['videoId']}"
@@ -443,6 +462,63 @@ def _where_used(track: dict, entry: dict) -> str:
     return f" ({other}{'on' if entry['source'] == 'track exclude-list' else 'in'} {entry['source']})"
 
 
+def _resolved_name(track: dict) -> str:
+    return f"{', '.join(track.get('artists') or [track['artist']])} - {track['title']!r}"
+
+
+def _add_match_issues(phase: str, entry: dict, track: dict, issues: list[str]) -> None:
+    """Report how well the resolved track matches what the plan asked for.
+
+    A mismatch is blocking: the fix is a better query or hints, or pinning
+    the intended track's videoId (which is also how to accept a mismatch on
+    purpose). Close matches and notes are advisory."""
+    match = track["match"]
+    label = entry_label(entry)
+    got = f"{_resolved_name(track)} [{format_mmss(track['duration_seconds'])}, {track['videoId']}]"
+    if match["status"] == "mismatch":
+        alts = [a for a in track.get("alternatives") or [] if a["status"] != "mismatch"]
+        hint = ("; better candidates: " + ", ".join(f"{a['artist']} - {a['title']!r} {a['videoId']}" for a in alts)) if alts else ""
+        issues.append(f"[{phase}] MISMATCH: {label!r} resolved to {got}: {'; '.join(match['problems'])}{hint}. "
+                      f"Fix the query, or pin the intended videoId (search_tracks.py -n 5 --deep) "
+                      f'-- {{"query": {json.dumps(label, ensure_ascii=False)}, "videoId": "..."}} -- to accept a track explicitly')
+    elif match["status"] == "close":
+        issues.append(f"[{phase}] approximate match (check it): {label!r} -> {got}")
+    for note in match["notes"]:
+        issues.append(f"[{phase}] resolution note: {label!r} -> {got}: {note}")
+
+
+def pin_plan(plan_path: str, plan: dict, resolved_phases: list[dict]) -> int:
+    """Rewrite plan_path so every verified (ok/close) string entry becomes
+    {"query", "videoId"}, making later runs and syncs resolve to exactly the
+    same tracks. Mismatches and already-pinned entries are left alone.
+    Returns the number of entries pinned."""
+    phases = plan.get("phases") or plan.get("segments") or []
+    pinned = 0
+    for phase in resolved_phases:
+        for track in phase["tracks"]:
+            if track["match"]["status"] not in ("ok", "close") or "plan_ref" not in track:
+                continue
+            p, i = track["plan_ref"]
+            entry = phases[p]["tracks"][i]
+            obj = {"query": entry} if isinstance(entry, str) else dict(entry)
+            if obj.get("videoId"):
+                continue
+            obj["videoId"] = track["videoId"]
+            phases[p]["tracks"][i] = obj
+            pinned += 1
+    if pinned:
+        Path(plan_path).write_text(dump_plan(plan))
+    return pinned
+
+
+def dump_plan(plan: dict) -> str:
+    """JSON with each object track entry kept on one line, for hand editing."""
+    text = json.dumps(plan, indent=2, ensure_ascii=False)
+    text = re.sub(r'\{\n\s+("query"[^{}\[\]]*?)\n\s+\}',
+                  lambda m: "{" + re.sub(r",\n\s+", ", ", m.group(1)) + "}", text)
+    return text + "\n"
+
+
 def build_timeline(
     client,
     plan: dict,
@@ -484,7 +560,7 @@ def build_timeline(
     cumulative = 0
 
     plan_phases = plan.get("phases") or plan.get("segments") or []
-    for phase_plan in plan_phases:
+    for phase_index, phase_plan in enumerate(plan_phases):
         name = phase_plan["name"]
         seg_cfg = segment_configs.get(name)
         if has_fixed_segments and seg_cfg is None:
@@ -496,11 +572,19 @@ def build_timeline(
 
         resolved_tracks = []
         prev_artist = None
-        for query in phase_plan.get("tracks", []):
-            track = resolve_track(client, query)
-            if track is None:
-                issues.append(f"[{name}] NOT FOUND: {query!r}")
+        for index, raw_entry in enumerate(phase_plan.get("tracks", [])):
+            try:
+                entry = normalize_entry(raw_entry)
+            except ValueError as exc:
+                issues.append(f"[{name}] INVALID ENTRY: {exc}")
                 continue
+            track = resolve_entry(client, entry)
+            if track is None:
+                pinned = f" (pinned videoId {entry['videoId']})" if entry["videoId"] else ""
+                issues.append(f"[{name}] NOT FOUND{pinned}: {entry_label(entry)!r}")
+                continue
+            track["plan_ref"] = (phase_index, index)
+            _add_match_issues(name, entry, track, issues)
             identity = (track["videoId"], track["artist"], track["title"], track["duration_seconds"])
             hit = used.match(*identity)
             if hit and hit[0] == "same":
@@ -587,6 +671,9 @@ def build_timeline(
     return resolved_phases, issues
 
 
+MATCH_MARKS = {"mismatch": "  <-- MISMATCH", "close": "  (~ approximate)", "pinned": "  (pinned)"}
+
+
 def print_timeline(resolved_phases: list[dict], issues: list[str]) -> None:
     show_audio = any("audio" in t for p in resolved_phases for t in p["tracks"])
     if show_audio:
@@ -601,8 +688,9 @@ def print_timeline(resolved_phases: list[dict], issues: list[str]) -> None:
               f" (target {target_str}, actual {format_mmss(phase['total_seconds'])})")
         for track in phase["tracks"]:
             audio_cols = summary_columns(track.get("audio")) + " " if show_audio else ""
+            mark = MATCH_MARKS.get(track.get("match", {}).get("status"), "")
             print(f"{format_mmss(track['start_seconds']):>8}  {phase['name']:<10} {audio_cols}{track['artist']} - {track['title']}"
-                  f"  [{format_mmss(track['duration_seconds'])}]")
+                  f"  [{format_mmss(track['duration_seconds'])}]  {track['videoId']}{mark}")
             total = track["start_seconds"] + (track["duration_seconds"] or 0)
     print(rule)
     print(f"{format_mmss(total):>8}  TOTAL")
@@ -615,14 +703,23 @@ def print_timeline(resolved_phases: list[dict], issues: list[str]) -> None:
         print("\nNo issues.")
 
 
-def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True) -> int:
+def _report_pins(plan_path: str, plan: dict, resolved_phases: list[dict]) -> None:
+    n = pin_plan(plan_path, plan, resolved_phases)
+    if n:
+        print(f"\nPinned {n} verified track(s) in {plan_path} (as {{\"query\", \"videoId\"}}), "
+              "so later runs and syncs resolve to exactly these tracks.")
+
+
+def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True, pin: bool = False) -> int:
     plan = json.loads(Path(plan_path).read_text())
     resolved_phases, issues = build_timeline(client, plan, protocol, exclude_dir=exclude_dir, check_lyrics=check_lyrics, check_audio=check_audio)
     print_timeline(resolved_phases, issues)
+    if pin and dry_run:
+        _report_pins(plan_path, plan, resolved_phases)
 
     blocking = blocking_issues(issues)
     if blocking:
-        print("\nBlocking issues present (missing/reused/vocal tracks, timing violations). "
+        print("\nBlocking issues present (missing/mismatched/reused/vocal tracks, timing violations). "
               "Revise the plan and re-run before creating." if not dry_run else
               "\n(Dry run only shown above; resolve blocking issues before a live create.)")
         if not dry_run:
@@ -646,6 +743,7 @@ def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dr
     print(f"\nCreated playlist: {title}")
     print(f"URL: https://music.youtube.com/playlist?list={playlist_id}")
     print(f"({len(all_video_ids)} tracks added.)")
+    _report_pins(plan_path, plan, resolved_phases)
     print("\nListen to it, then if you want to edit it:")
     print(f"  python3 build_playlist.py --show {playlist_id}")
     if exclude_dir:
@@ -681,7 +779,7 @@ def cmd_show(client, playlist_id: str) -> int:
     return 0
 
 
-def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True) -> int:
+def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True, pin: bool = False) -> int:
     plan = json.loads(Path(plan_path).read_text())
     current = client.get_playlist(playlist_id, limit=None)
     current_tracks = current.get("tracks", [])
@@ -690,6 +788,8 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
 
     resolved_phases, issues = build_timeline(client, plan, protocol, exclude_dir=exclude_dir, check_lyrics=check_lyrics, used=used, check_audio=check_audio)
     print_timeline(resolved_phases, issues)
+    if pin and dry_run:
+        _report_pins(plan_path, plan, resolved_phases)
 
     blocking = blocking_issues(issues)
     if blocking:
@@ -714,6 +814,7 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
     _add_items_with_retry(client, playlist_id, all_video_ids)
 
     print(f"\nSynced {playlist_id}: replaced {len(removable)} track(s) with {len(all_video_ids)} from the plan.")
+    _report_pins(plan_path, plan, resolved_phases)
     if exclude_dir:
         print("Still not finalized -- run --finalize once you confirm it's done.")
     return 0
@@ -807,6 +908,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="resolve and print the timeline, but create/sync nothing")
     parser.add_argument("--no-lyrics-check", action="store_true", help="skip network lyrics lookups (title heuristic still runs); use for fast timing-only iteration")
     parser.add_argument("--no-audio-check", action="store_true", help="skip a protocol's audio_policy analysis (audio columns and advisories); use for fast iteration")
+    parser.add_argument("--pin", action="store_true", help="with --dry-run: write each verified track's videoId into the plan file now (create/sync always do this)")
     parser.add_argument("--show", metavar="PLAYLIST_ID", help="print a live playlist's current timeline (with setVideoId), then exit")
     parser.add_argument("--sync", metavar="PLAYLIST_ID", help="reconcile a live, not-yet-finalized playlist to --plan (full replace, in plan order)")
     parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the protocol's candidate_playlists plus the exclude-list's finished playlists")
@@ -865,10 +967,10 @@ def main() -> int:
     if args.show:
         return cmd_show(client, args.show)
     if args.sync:
-        return cmd_sync(client, args.sync, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check)
+        return cmd_sync(client, args.sync, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=args.pin)
     if args.finalize:
         return cmd_finalize(client, exclude_dir, args.finalize)
-    return cmd_plan(client, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check)
+    return cmd_plan(client, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=args.pin)
 
 
 if __name__ == "__main__":
