@@ -1,0 +1,95 @@
+"""Resolver escalation and pinning, against a fake ytmusicapi client
+(run: python3 -m unittest discover scripts)."""
+import tempfile
+import unittest
+from pathlib import Path
+
+import ytm
+
+
+def song(vid, artist, title, album, secs):
+    return {"videoId": vid, "title": title, "artists": [{"name": artist}], "album": {"name": album},
+            "duration_seconds": secs}
+
+
+class FakeClient:
+    def __init__(self, songs=(), videos=(), albums=None):
+        self.songs, self.videos, self.albums = list(songs), list(videos), albums or {}
+        self.calls = []
+
+    def search(self, query, filter=None, limit=20):
+        self.calls.append(filter)
+        if filter == "artists":
+            return [{"artist": "Max Cooper", "browseId": "UCmax"}] if self.albums else []
+        return self.songs if filter == "songs" else self.videos
+
+    def get_artist(self, browse_id):
+        return {"albums": {"results": [{"browseId": b} for b in self.albums]}}
+
+    def get_album(self, browse_id):
+        title, tracks = self.albums[browse_id]
+        return {"title": title, "tracks": tracks}
+
+    def get_watch_playlist(self, videoId, limit=1):
+        for t in self.songs + self.videos:
+            if t["videoId"] == videoId:
+                return {"tracks": [{**t, "length": "7:09", "videoType": "MUSIC_VIDEO_TYPE_ATV"}]}
+        return {"tracks": []}
+
+
+class Resolve(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._orig = ytm.CATALOG_CACHE_FILE, ytm.STATE_DIR
+        ytm.STATE_DIR = Path(self.tmp.name)
+        ytm.CATALOG_CACHE_FILE = ytm.STATE_DIR / "catalog-cache.json"
+
+    def tearDown(self):
+        ytm.CATALOG_CACHE_FILE, ytm.STATE_DIR = self._orig
+        self.tmp.cleanup()
+
+    def test_picks_verified_match_not_top_hit(self):
+        client = FakeClient(songs=[
+            song("sv3X1tVJB6A", "Max Cooper", "Four Tone Reflections", "Chromos", 756),
+            song("DUsUQCrXYYY", "Max Cooper", "Four Tones Reflected", "Feeling Is Structure", 429),
+        ])
+        t = ytm.resolve_entry(client, "Max Cooper - Four Tones Reflected")
+        self.assertEqual((t["videoId"], t["match"]["status"]), ("DUsUQCrXYYY", "ok"))
+        self.assertEqual(client.calls, ["songs"])  # no escalation once verified
+
+    def test_escalates_to_catalog(self):
+        client = FakeClient(
+            songs=[song("W-1-lcpWnyA", "Max Cooper", "Peace Exists Here", "On Being", 278)],
+            albums={"MPREb1": ("Yearning for the Infinite", [
+                {"videoId": "ZjCgJjFd1R4", "title": "Let There Be", "artists": [{"name": "Max Cooper"}],
+                 "duration_seconds": 238}])},
+        )
+        t = ytm.resolve_entry(client, "Max Cooper - Let There Be")
+        self.assertEqual((t["videoId"], t["matched_filter"], t["album"]), ("ZjCgJjFd1R4", "catalog", "Yearning for the Infinite"))
+        self.assertTrue(ytm.CATALOG_CACHE_FILE.exists())
+
+    def test_unmatched_is_mismatch_not_none(self):
+        client = FakeClient(songs=[song("40OAsTtdS3o", "Dermot Kennedy", "Lost", "Without Fear", 225)])
+        t = ytm.resolve_entry(client, "Zoe Keating - Lost")
+        self.assertEqual(t["match"]["status"], "mismatch")
+        self.assertEqual(client.calls, ["songs", "artists", "videos"])
+
+    def test_pinned(self):
+        client = FakeClient(songs=[song("DUsUQCrXYYY", "Max Cooper", "Four Tones Reflected", "Feeling Is Structure", 429)])
+        t = ytm.resolve_entry(client, {"query": "Max Cooper - Hope", "videoId": "DUsUQCrXYYY"})
+        self.assertEqual(t["match"]["status"], "pinned")
+        self.assertTrue(t["match"]["notes"][0].startswith("pinned despite"))
+        self.assertEqual(t["duration_seconds"], 429)
+        self.assertEqual(client.calls, [])
+
+    def test_entry_validation(self):
+        self.assertEqual(ytm.normalize_entry("A - B")["query"], "A - B")
+        self.assertEqual(ytm.normalize_entry({"query": "A - B", "duration": "4:39"})["duration"], 279)
+        with self.assertRaises(ValueError):
+            ytm.normalize_entry({"qurey": "A - B"})
+        with self.assertRaises(ValueError):
+            ytm.normalize_entry({})
+
+
+if __name__ == "__main__":
+    unittest.main()
