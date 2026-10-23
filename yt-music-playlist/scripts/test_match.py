@@ -1,0 +1,140 @@
+"""Unit tests for match.py, using real search results observed on 2026-10-23
+as fixtures (run: python3 -m unittest discover scripts)."""
+import unittest
+
+from match import ambiguity_note, fold, match_track, parse_duration, parse_title, rank_candidates
+
+
+def c(vid, artists, title, album=None, dur=None, filt="songs"):
+    return {"videoId": vid, "artists": artists, "artist": artists[0], "title": title,
+            "album": album, "duration_seconds": dur, "matched_filter": filt}
+
+
+def best(query, cands, **kw):
+    return rank_candidates(query, [dict(x) for x in cands], **kw)[0]
+
+
+class Normalization(unittest.TestCase):
+    def test_fold(self):
+        self.assertEqual(fold("Zoë Keating"), "zoe keating")
+        self.assertEqual(fold("Penguin Café Orchestra"), "penguin cafe orchestra")
+        self.assertEqual(fold("Simon & Garfunkel"), "simon and garfunkel")
+
+    def test_parse_title_strips_descriptors(self):
+        self.assertEqual(parse_title("Perpetuum Mobile (2008 Digital Remaster)"), ({"perpetuum mobile"}, set()))
+        self.assertEqual(parse_title("Repetition (feat. James Yorkston)")[0], {"repetition"})
+        self.assertEqual(parse_title("Song - Remastered 2011")[0], {"song"})
+        self.assertEqual(parse_title("Repetition (Edit)")[1], {"edit"})
+        self.assertEqual(parse_title("Track (Original Mix)")[1], set())
+
+    def test_parse_title_dash_alternatives(self):
+        cores, tags = parse_title("サザン・ジュークボックス・ミュージック (ライヴ) - Southern Jukebox Music "
+                                  "(Live From The Royal Festival Hall,United Kingdom/1987 / 2008 Digital Remaster)")
+        self.assertIn("southern jukebox music", cores)
+        self.assertEqual(tags, {"live"})
+
+    def test_parse_duration(self):
+        self.assertEqual(parse_duration("4:39"), 279)
+        self.assertEqual(parse_duration(279), 279)
+        self.assertIsNone(parse_duration(None))
+
+
+PULSE = [
+    c("W-1-lcpWnyA", ["Max Cooper"], "Peace Exists Here", "On Being", 278),
+    c("pDt7S9zGisA", ["Max Cooper"], "Resynthesis", "World Passing By", 324),
+    c("BRLxaKHKB_I", ["Max Cooper"], "Pulse At The Centre Of Being", "Exotic Contents / Pulse at the Centre of Being", 254),
+]
+PCO = [
+    c("IbCrLjWG0rU", ["Penguin Cafe Orchestra"], "Southern Jukebox Music (2008 Digital Remaster)", "Signs Of Life", 279),
+    c("HC4N6TB21bM", ["Penguin Cafe Orchestra"], "サザン・ジュークボックス・ミュージック (ライヴ) - Southern Jukebox Music (Live From The Royal Festival Hall,United Kingdom/1987 / 2008 Digital Remaster)", "When In Rome...", 294),
+    c("-btzfQar2PA", ["Penguin Cafe Orchestra"], "Perpetuum Mobile (2008 Digital Remaster)", "Signs Of Life", 268),
+]
+SJM = [
+    c("ux9qvf99GpY", ["Penguin Cafe Orchestra"], "Southern Jukebox Music", "Concert Program", 311),
+    PCO[1],
+    PCO[0],
+    c("Vu8TUDB6Rpc", ["HAAS (a.k.a. 高野寛)"], "Southern Jukebox Music", "PENGUIN CAFE ORCHESTRA-tribute-", 281),
+]
+FOUR = [
+    c("sv3X1tVJB6A", ["Max Cooper"], "Four Tone Reflections", "Chromos", 756),
+    c("DUsUQCrXYYY", ["Max Cooper"], "Four Tones Reflected", "Feeling Is Structure", 429),
+]
+SPLASH = [
+    c("2IJe37SS2X8", ["Yosi Horikawa"], "In the Wind", "Spaces", 273),
+    c("gzNnja-U_JY", ["Yosi Horikawa"], "Splash", "Vapor", 246),
+]
+LOST = [
+    c("40OAsTtdS3o", ["Dermot Kennedy"], "Lost", "Without Fear", 225),
+    c("BmFtn9E0frs", ["Zoë Keating"], "Tetrishead", "One Cello X 16: Natoma", 460),
+]
+
+
+class Ranking(unittest.TestCase):
+    def test_exact_title_beats_top_hit(self):
+        self.assertEqual(best("Max Cooper - Pulse At The Centre Of Being", PULSE)["videoId"], "BRLxaKHKB_I")
+        self.assertEqual(best("Penguin Cafe Orchestra - Perpetuum Mobile", PCO)["videoId"], "-btzfQar2PA")
+        self.assertEqual(best("Max Cooper - Four Tones Reflected", FOUR)["videoId"], "DUsUQCrXYYY")
+        self.assertEqual(best("Yosi Horikawa - Splash", SPLASH)["videoId"], "gzNnja-U_JY")
+
+    def test_similar_title_is_mismatch(self):
+        m = match_track("Max Cooper - Four Tones Reflected", FOUR[0])
+        self.assertEqual(m["status"], "mismatch")
+
+    def test_other_title_same_artist_is_mismatch(self):
+        top = best("Max Cooper - Let There Be", PULSE[:2])
+        self.assertEqual(top["match"]["status"], "mismatch")
+
+    def test_wrong_artist_is_mismatch(self):
+        top = best("Zoe Keating - Lost", LOST)
+        self.assertEqual(top["match"]["status"], "mismatch")
+
+    def test_accent_folded_artist_matches(self):
+        m = match_track("Zoe Keating - Tetrishead", LOST[1])
+        self.assertEqual(m["status"], "ok")
+
+    def test_album_words_in_query(self):
+        cand = c("35kecoRalfg", ["Max Cooper"], "Pulse At The Centre Of Being", "Unspoken Words", 254)
+        self.assertEqual(match_track("Max Cooper - Pulse At The Centre Of Being Unspoken Words", cand)["status"], "ok")
+
+    def test_secondary_artist_credit_is_noted(self):
+        cand = c("qI4YPXOXIwI", ["Daisuke Tanabe", "Yosi Horikawa"], "Silvery Ripples", "A TROUT IN THE MILK", 185)
+        m = match_track("Yosi Horikawa - Silvery Ripples", cand)
+        self.assertEqual(m["status"], "ok")
+        self.assertTrue(any("primary artist" in n for n in m["notes"]))
+
+    def test_variant_and_cover_rejected(self):
+        ranked = rank_candidates("Penguin Cafe Orchestra - Southern Jukebox Music", [dict(x) for x in SJM])
+        self.assertIn(ranked[0]["videoId"], {"ux9qvf99GpY", "IbCrLjWG0rU"})
+        haas = next(x for x in ranked if x["videoId"] == "Vu8TUDB6Rpc")
+        self.assertEqual(haas["match"]["status"], "mismatch")
+        live = next(x for x in ranked if x["videoId"] == "HC4N6TB21bM")
+        self.assertEqual(live["match"]["status"], "mismatch")
+        self.assertEqual(match_track("Penguin Cafe Orchestra - Southern Jukebox Music (Live)", live)["status"], "ok")
+        self.assertIn("differ in length", ambiguity_note(ranked))
+
+    def test_duration_hint_disambiguates(self):
+        top = best("Penguin Cafe Orchestra - Southern Jukebox Music", SJM, duration_hint=279)
+        self.assertEqual(top["videoId"], "IbCrLjWG0rU")
+        self.assertEqual(top["match"]["status"], "ok")
+
+    def test_album_hint(self):
+        top = best("Penguin Cafe Orchestra - Southern Jukebox Music", SJM, album_hint="Signs of Life")
+        self.assertEqual(top["videoId"], "IbCrLjWG0rU")
+        self.assertEqual(match_track("Penguin Cafe Orchestra - Southern Jukebox Music", SJM[0],
+                                     album_hint="Signs of Life")["status"], "mismatch")
+
+    def test_requested_version_missing_is_mismatch(self):
+        m = match_track("Max Cooper - Repetition (Edit)", c("x", ["Max Cooper"], "Repetition"))
+        self.assertEqual(m["status"], "mismatch")
+
+    def test_close_spelling(self):
+        m = match_track("Max Cooper - Pulse At The Center Of Being", PULSE[2])
+        self.assertEqual(m["status"], "close")
+
+    def test_video_topic_artist(self):
+        m = match_track("Max Cooper - Hope", c("v", ["Max Cooper - Topic"], "Hope (Official Video)", filt="videos"))
+        self.assertEqual(m["status"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
