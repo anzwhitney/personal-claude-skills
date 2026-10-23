@@ -54,21 +54,27 @@ from audio import (
     summary_columns,
     transition,
 )
-from ytm import get_client, parse_args_with_video_ids, resolve_track
+from ytm import entry_label, get_client, parse_args_with_video_ids, resolve_entry
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
 
-def resolve_items(client, queries: list[str]) -> list[dict]:
+def resolve_items(client, entries: list) -> list[dict]:
+    """Resolve "Artist - Title" queries, bare videoIds or plan entry objects.
+    Mismatched resolutions are warned about but still analyzed, labelled
+    with what was actually resolved."""
     items = []
-    for q in queries:
-        if VIDEO_ID_RE.match(q):
-            items.append({"videoId": q, "label": q})
+    for entry in entries:
+        if isinstance(entry, str) and VIDEO_ID_RE.match(entry):
+            items.append({"videoId": entry, "label": entry})
             continue
-        track = resolve_track(client, q)
+        track = resolve_entry(client, entry)
         if track is None:
-            print(f"NOT FOUND: {q!r}", file=sys.stderr)
+            print(f"NOT FOUND: {entry_label(entry)!r}", file=sys.stderr)
             continue
+        if track["match"]["status"] == "mismatch":
+            print(f"MISMATCH: {entry_label(entry)!r} resolved to {track['artist']} - {track['title']!r} "
+                  f"({'; '.join(track['match']['problems'])}); pin the intended videoId", file=sys.stderr)
         items.append({"videoId": track["videoId"], "label": f"{track['artist']} - {track['title']}"})
     return items
 
