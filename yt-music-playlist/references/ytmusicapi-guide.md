@@ -65,8 +65,14 @@ yt = YTMusic("~/.local/share/yt-music-playlist/browser.json")
 
 - `search(query, filter="songs", limit=N)` -> list of dicts with `videoId`, `title`,
   `artists` (list of `{name, id}`), `album`, `duration` (str), `duration_seconds` (int).
-  Falls back to `filter="videos"` if a song search comes up empty (some tracks are only
-  catalogued as videos).
+  **Returns a full page (~20) whatever `limit` says, and the order shuffles between
+  identical calls.** See "Track resolution" below for how this skill copes.
+- `search(name, filter="artists")`, `get_artist(channelId)`, `get_artist_albums(browseId,
+  params)` and `get_album(browseId)` -> an artist's releases and their tracklists (each track
+  has `videoId`, `title`, `artists`, `duration_seconds`). The resolver's catalog fallback.
+- `get_watch_playlist(videoId=..., limit=1)` -> `tracks[0]` has the video's `title`,
+  `artists`, `album`, `length` and `videoType` (`MUSIC_VIDEO_TYPE_ATV` = a song). Used to
+  look up a pinned videoId.
 - `create_playlist(title, description, privacy_status="UNLISTED", video_ids=None)` -> returns
   the new `playlistId`. `privacy_status` is one of `PUBLIC` / `PRIVATE` / `UNLISTED`.
 - `add_playlist_items(playlistId, videoIds, duplicates=True)` -> adds items in the given list
@@ -106,13 +112,61 @@ A playlist track can become unplayable when it's removed, region-blocked or take
   `remove_playlist_items()` can still list the removed track (confirmed live).
 
 
+## Track resolution
+
+The search's top hit is often the wrong track, and which hit comes first changes between runs.
+Observed in one session: "Max Cooper - Four Tones Reflected" top-hit "Four Tone Reflections"
+(the right track was second); "Penguin Cafe Orchestra - Perpetuum Mobile" top-hit "Southern
+Jukebox Music" on one run and not the next; "Max Cooper - Let There Be" isn't in the top 20
+songs at all, only on its album; "Zoe Keating - Lost" top-hit a Dermot Kennedy song.
+
+So `ytm.resolve_entry()` (used by every script) never trusts rank:
+
+1. **Score every candidate** against the query with `scripts/match.py`. Artist and title are
+   compared after folding accents and case (Zoë = Zoe), dropping a leading "The", and
+   stripping descriptors such as "(2008 Digital Remaster)", "(feat. X)" or "- Official
+   Video". Version words in a suffix ("Live", "Remix", "Edit", "Version", ...) must agree with
+   the query. The query artist may be any credited artist (a secondary credit gets a note).
+   A query padded with album words ("Title Album") also matches.
+2. **Escalate until one verifiably matches:** the ~20 `songs` results, then the artist's whole
+   catalog (album and single tracklists), then `videos` results. The catalog crawl is a few
+   seconds the first time for a big catalog. Release lists are cached for a week and
+   tracklists indefinitely in `~/.local/share/yt-music-playlist/catalog-cache.json`. Delete
+   that file to force a refresh.
+3. **Return a verdict:** `ok`, `close` (fuzzy title or artist, ratio >= 0.9; advisory),
+   `mismatch` (blocking in `build_playlist.py`; the best wrong candidate is still shown), or
+   `pinned`. When equally good matches differ in length (e.g. a 5:11 and a 4:39 "Southern
+   Jukebox Music"), the pick is arbitrary, so a note says so.
+
+Plan entries can pin or steer resolution (plain strings still work):
+
+```json
+"tracks": [
+  "Max Cooper - Hope",
+  {"query": "Max Cooper - Four Tones Reflected", "videoId": "DUsUQCrXYYY"},
+  {"query": "Max Cooper - Pulse At The Centre Of Being", "album": "Unspoken Words"},
+  {"query": "Penguin Cafe Orchestra - Southern Jukebox Music", "duration": "4:39"}
+]
+```
+
+- `videoId` pins the exact track. It is looked up, not searched, so it's deterministic. The
+  query is still checked, and any disagreement is reported as a note rather than a block.
+  Pinning is how to **accept a mismatch on purpose**, e.g. a track that YouTube Music only
+  has under a different title.
+- `album` and `duration` (`"m:ss"` or seconds; +/-10s) are hints. A candidate that misses one
+  is a mismatch, and the duration hint breaks ties between versions.
+- `build_playlist.py` writes `{"query", "videoId"}` pins back into the plan file after a
+  successful create or sync, or on a dry-run with `--pin`, so a later sync can't swap in a
+  different track. Mismatched entries are never auto-pinned.
+
+To choose a track by hand, use `scripts/search_tracks.py -n 5 "Artist - Title"`. It lists
+ranked candidates, each with its verdict and videoId. `--deep` always includes the catalog,
+listing every release that carries the title, and `--album`/`--duration` apply hints. It exits
+2 if a query has no matching track.
+
+Some titles simply aren't on YouTube Music (e.g. several Zoë Keating tracks). Then every
+candidate is a mismatch, and the fix is a different track, not a pin.
+
 ## Notes
 
-- Track resolution is fuzzy — always sanity-check a search result's title/artist against the
-  intended query before treating it as a match. `ytm.resolve_track()` takes only the top result;
-  when a query might be ambiguous (edits/remixes/features sharing a title with the plain track —
-  this has happened in practice, e.g. "Max Cooper - Repetition" top-matching "Repetition
-  (Edit)"), use `scripts/search_tracks.py -n 5 "Artist - Title"` (backed by
-  `ytm.resolve_candidates()`) to see multiple candidates and pick deliberately, or narrow the
-  query string.
 - `duration_seconds` is the source of truth for timeline math, not the human-readable `duration`.

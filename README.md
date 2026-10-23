@@ -19,6 +19,10 @@ skill-name/
   references/        # optional: docs the skill can read for extra detail
 ```
 
+Scripts' unit tests sit beside them as `scripts/test_*.py`. Run a skill's tests from its
+directory, e.g. for `yt-music-playlist` (no network needed):
+`~/.local/share/yt-music-playlist/venv/bin/python3 -m unittest discover -s scripts`.
+
 `SKILL.md` frontmatter:
 
 ```markdown
