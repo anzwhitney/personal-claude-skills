@@ -87,9 +87,12 @@ them free of unplayable tracks.
   driven by this skill's `protocol.json` `vocal_policy` (confirmed lyrics text = hard block;
   `feat.`/`ft.`/`featuring` in the title = flag) — see that skill's
   `references/vocal-detection.md` for how the check works and its known false-negative risk.
-- If a query's version is ambiguous (an edit/remix/feature shares a title with the plain track),
-  disambiguate with the shared skill's `scripts/search_tracks.py -n 5 "Artist - Title"` before
-  adding it to a plan rather than trusting the top search hit.
+- If a query's version is ambiguous (an edit/remix/feature, or the same title on several
+  releases), audition it with the shared skill's `scripts/search_tracks.py -n 5 --deep
+  "Artist - Title"` and pin the chosen `videoId` in the plan. The dry-run blocks on a wrong
+  artist or title, but not on which of several matching releases it picked.
+- Several Zoë Keating titles aren't on YouTube Music at all; their queries resolve to other
+  Zoë Keating tracks and show up as MISMATCH. Pick a different track rather than pinning.
 
 ## Do-not-use
 - Permanently disliked or ill-fitting tracks are tracked in
