@@ -39,6 +39,17 @@ items are about the shared `yt-music-playlist` engine the skill drives.
 
   Each needed another search-and-dry-run round. A dry-run warning when the resolved title
   shares little with the query's title would catch these without a human reading every row.
+- **The same query resolves to different tracks on different runs.** In back-to-back sync
+  dry-runs, `Max Cooper - The Missing Piece` resolved once to "Perpetual Motion (Edit)" and then
+  correctly, and `Crackling Flame Sound` resolved once to an hour-long track (making the
+  Wind-down 67:57). A plan that dry-ran clean can therefore sync different tracks. Pinning
+  each query's resolved videoId from the dry-run, and having the live run reuse it, would make
+  the dry-run trustworthy.
+- **Short artist names lose to pop hits.** `Gas - Pop 1` and `GAS - Pop 1 (Remastered)` resolve
+  to Lady Gaga; only `Wolfgang Voigt Gas Pop 1` (artist's real name) finds it.
+- **`analyze_tracks.py` misreads videoIds that start with `-`** (e.g. `-X4JPBx0Ez0`) as options
+  and exits with "unrecognized arguments". Passing `--` before the tracks works around it;
+  the help text doesn't mention this.
 
 ## Audio checks
 
