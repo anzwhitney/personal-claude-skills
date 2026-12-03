@@ -16,3 +16,8 @@
 - Skill directories are also symlinked into `~/.claude/skills/`, but the worktree
   exception does NOT extend to them: an agent can test-run a skill from its
   worktree-local copy, so skill changes follow the normal worktree rule.
+
+# Feedback on skills
+- Feedback on a skill in this repo (it misled you, lacked something, or a script
+  misbehaved) goes in `usage-feedback/<skill-name>.md`, committed straight to `main`.
+  Don't send it to a coordinator session or a `~/.claude/skill-feedback/` file.
