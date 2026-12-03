@@ -45,6 +45,9 @@ items are about the shared `yt-music-playlist` engine the skill drives.
   Wind-down 67:57). A plan that dry-ran clean can therefore sync different tracks. Pinning
   each query's resolved videoId from the dry-run, and having the live run reuse it, would make
   the dry-run trustworthy.
+  Dropping the dash helped: over 5 tries, `Max Cooper - The Missing Piece` came back wrong
+  once, while `Max Cooper The Missing Piece` came back right all 5 times. One live sync was
+  blocked (no change made) because the wrong hit pushed a track past the 50:00 boundary.
 - **Short artist names lose to pop hits.** `Gas - Pop 1` and `GAS - Pop 1 (Remastered)` resolve
   to Lady Gaga; only `Wolfgang Voigt Gas Pop 1` (artist's real name) finds it.
 - **`analyze_tracks.py` misreads videoIds that start with `-`** (e.g. `-X4JPBx0Ez0`) as options
