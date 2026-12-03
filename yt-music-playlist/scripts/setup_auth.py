@@ -23,12 +23,14 @@ limit there), save it, and pass its path.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 
 from ytm import AUTH_FILE, STATE_DIR, ensure_state_dir
 
 _REQUEST_LINE_RE = re.compile(r"^(GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH) .+ HTTP/[\d.]+$")
+_FETCH_HEADERS_RE = re.compile(r'^\s*fetch\(.*?"headers":\s*', re.S)
 
 
 def clean_headers_raw(raw: str) -> str:
@@ -41,7 +43,15 @@ def clean_headers_raw(raw: str) -> str:
     blank line as its value, producing a bogus header whose name contains
     spaces/colons. Google's API rejects that with an HTML 400 page that
     ytmusicapi then fails to json-parse.
+
+    Also accepts Chrome's "Copy as fetch (Node.js)" output, whose headers sit
+    in a JSON object (`"name": "value",` lines the parser can't read), by
+    rewriting that object as `name: value` lines.
     """
+    fetch = _FETCH_HEADERS_RE.match(raw)
+    if fetch:
+        headers, _ = json.JSONDecoder().raw_decode(raw, fetch.end())
+        return "\n".join(f"{name}: {value}" for name, value in headers.items())
     lines = [line for line in raw.splitlines() if line.strip() and not _REQUEST_LINE_RE.match(line.strip())]
     return "\n".join(lines)
 
@@ -108,7 +118,8 @@ def main() -> int:
     print("  2. Open DevTools (Cmd+Option+I) -> Network tab.")
     print("  3. Reload / click around; filter requests for 'browse'.")
     print("  4. Click a POST request with status 200.")
-    print("  5. Copy the request headers (Firefox: right-click -> Copy > Copy Request Headers).")
+    print("  5. Copy the request headers (Firefox: right-click -> Copy > Copy Request Headers;")
+    print("     Chrome/Edge: right-click -> Copy > Copy as fetch (Node.js), with --headers-file).")
     if args.headers_file:
         print(f"  6. Already saved to {args.headers_file} — reading from there.")
     else:

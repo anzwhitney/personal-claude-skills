@@ -32,9 +32,10 @@ file. Steps (also printed by `setup_auth.py`):
 2. DevTools -> Network tab -> filter for `/browse` requests.
 3. Click a POST request with status 200.
 4. Copy the request headers (Firefox: right-click -> Copy -> Copy Request Headers; Chrome/Edge:
-   "Copy as fetch (Node.js)" and extract Accept, Authorization, Content-Type, X-Goog-AuthUser,
-   x-origin, Cookie).
-5. Paste when prompted.
+   right-click -> Copy -> Copy as fetch (Node.js)).
+5. Paste when prompted, or save them to a text file and pass `--headers-file PATH`. Chrome's
+   fetch copy works only through `--headers-file`, which converts it to the header lines
+   ytmusicapi expects.
 
 The resulting file (`~/.local/share/yt-music-playlist/browser.json`) contains session cookies
 — never commit it. It can go stale (session expiry); `setup_auth.py` verifies it with a live
