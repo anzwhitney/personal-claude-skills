@@ -73,3 +73,25 @@ Fixes to consider, in addition to accepting or pinning videoIds (suggested above
 
 - Search more than one result and pick the hit whose artist and title best match the
   query's. A wrong pick would then fail loudly instead of silently returning another track.
+
+## Editing by videoId works, and avoids search entirely (2026-12-15)
+
+The tracks dropped for unreliable search were put into "Ketamine — Thunderstorm II" by calling
+ytmusicapi directly, with no search involved:
+
+- `get_playlist()` gave each existing item's `setVideoId`.
+- `remove_playlist_items()` removed items by `videoId` + `setVideoId`.
+- `add_playlist_items(playlist_id, [videoId, ...])` appended the new tracks; its
+  `playlistEditResults` return their `setVideoId`s.
+- `edit_playlist(playlist_id, moveItem=(setVideoId, before_setVideoId))` moved each new
+  track into place.
+
+`--show` confirmed the result. Timing and transitions were checked with
+`analyze_tracks.py --plan` on a plan of bare videoIds, which it already accepts.
+`build_playlist.py` couldn't take that plan, so the edit skipped its checks: phase-target and
+diversity checks, the lyrics lookup, and the 50:00 start rule.
+
+So the engine needs no search at all once a track's videoId is known. If `build_playlist.py`
+accepted videoIds in plans (resolving them with `get_song()`, the way `analyze_tracks.py`
+does), `--dry-run`, create and `--sync` would all keep their checks for these tracks. The
+unreliable search would then matter only while auditioning candidates.
