@@ -4,30 +4,51 @@ Holds the shared runtime-state paths (auth file, lyrics cache), and small
 wrappers around ytmusicapi used by the other scripts. Nothing in here is a
 CLI entrypoint on its own.
 
-Auth and the lyrics cache are account-level, not specific to any one
-playlist protocol, so they live in a shared state dir used by every
-consumer of this skill. Exclude lists (which playlists/tracks not to
-reuse) are protocol-specific, so callers pass in their own `exclude_dir`
-rather than this module hard-coding one.
+Two directories, both overridable by environment variable:
+- STATE_DIR ($YTM_STATE_DIR, default ~/.local/share/yt-music-playlist):
+  disposable, per-machine state -- auth files, the catalog cache, audio
+  models and scratch downloads.
+- DATA_DIR ($YTM_DATA_DIR, default STATE_DIR): durable data worth keeping
+  and sharing between machines -- the lyrics cache and the audio feature,
+  embedding and voice-verdict caches.
+
+Exclude lists (which playlists/tracks not to reuse) are
+protocol-specific, so callers pass in their own `exclude_dir` rather than
+this module hard-coding one.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from match import ambiguity_note, artist_in_query, artist_match, match_track, parse_duration, parse_query, rank_candidates
 
-STATE_DIR = Path.home() / ".local" / "share" / "yt-music-playlist"
+
+def default_state_dir(env: Mapping[str, str] = os.environ) -> Path:
+    return Path(env.get("YTM_STATE_DIR") or Path.home() / ".local" / "share" / "yt-music-playlist").expanduser()
+
+
+def default_data_dir(env: Mapping[str, str] = os.environ, state_dir: Path | None = None) -> Path:
+    return Path(env["YTM_DATA_DIR"]).expanduser() if env.get("YTM_DATA_DIR") else (state_dir or default_state_dir(env))
+
+
+STATE_DIR = default_state_dir()
+DATA_DIR = default_data_dir(state_dir=STATE_DIR)
 AUTH_FILE = STATE_DIR / "browser.json"
-LYRICS_CACHE_FILE = STATE_DIR / "lyrics-cache.json"
+LYRICS_CACHE_FILE = DATA_DIR / "lyrics-cache.json"
 
 
 def ensure_state_dir() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def ensure_data_dir() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def get_client():
@@ -316,7 +337,7 @@ def load_lyrics_cache() -> dict[str, bool]:
 
 
 def save_lyrics_cache(cache: dict[str, bool]) -> None:
-    ensure_state_dir()
+    ensure_data_dir()
     LYRICS_CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False) + "\n")
 
 
