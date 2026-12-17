@@ -100,6 +100,7 @@ from ytm import (
     VIDEO_ID_RE,
     entry_label,
     normalize_entry,
+    parse_args_with_video_ids,
     remove_from_exclude_list,
     resolve_entry,
 )
@@ -900,7 +901,7 @@ def main() -> int:
     parser.add_argument("--list-playlists", action="store_true", help="list library playlists as JSON, then exit")
     parser.add_argument("--add-exclude", nargs="+", metavar="PLAYLIST_ID", help="finalize playlist id(s) by adding them to the exclude-list, then exit")
     parser.add_argument("--remove-exclude", nargs="+", metavar="PLAYLIST_ID", help="remove playlist id(s) from the exclude-list, then exit")
-    parser.add_argument("--add-exclude-track", nargs="+", metavar="QUERY", help='resolve and permanently exclude track(s), e.g. "Artist - Title"')
+    parser.add_argument("--add-exclude-track", nargs="+", metavar="TRACK", help='resolve and permanently exclude track(s): "Artist - Title" queries or videoIds')
     parser.add_argument("--list-exclude-tracks", action="store_true", help="print the permanent track exclude-list, then exit")
     parser.add_argument("--exclude-dir", metavar="DIR", help="directory holding this consumer's exclude-playlists.json / exclude-tracks.json; overrides a --protocol's own \"exclude_dir\" if both are given")
     parser.add_argument("--protocol", metavar="PROTOCOL_JSON", help="path to a protocol config (segments, timing, diversity, vocal policy); omit for an unconstrained playlist")
@@ -914,7 +915,7 @@ def main() -> int:
     parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the protocol's candidate_playlists plus the exclude-list's finished playlists")
     parser.add_argument("--prune-unavailable", nargs="*", metavar="PLAYLIST_ID", help="remove unavailable tracks (honors --dry-run); with no ids, prunes the protocol's candidate_playlists only")
     parser.add_argument("--finalize", metavar="PLAYLIST_ID", help="record a playlist's tracks as used so they won't be reused in future runs, then exit")
-    args = parser.parse_args()
+    args = parse_args_with_video_ids(parser)
 
     checking = args.check_availability is not None
     pruning = args.prune_unavailable is not None
