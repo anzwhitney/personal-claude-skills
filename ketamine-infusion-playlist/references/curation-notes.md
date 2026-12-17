@@ -13,12 +13,14 @@ The user's own best examples, and the calibration source for `protocol.json`'s
 - **"Anz Ketamine - Thunderstorm"** (`PL9yl9AZo1F72hyKFxNJJNAGJ7eC8EH7GX`)
 - **"Anz Ketamine - Water"** (`PL9yl9AZo1F73cSXaYVoE8d6loKElzvugh`)
 
-Their tracks are already in the audio cache. `analyze_tracks.py --playlist ID` shows them
-instantly, and any of their tracks makes a good `--similar-to` reference. What they share,
+Their tracks are in the audio cache of the machine that analyzed them; on a new machine each
+first lookup analyzes the track (~15-30 s each), then it's cached. `analyze_tracks.py
+--playlist ID` shows them, and any of their tracks makes a good `--similar-to` reference. What they share,
 as measured on 2026-09-24:
 
 - **Build settles, then climbs.** Arousal starts ~4.2-4.4, dips to ~3.5-3.8 over tracks 2-5,
-  then climbs to ~5.0-5.7 by 26 min. Rank trend +0.48 / +0.63 / +0.74. "Relaxed" falls in
+  then climbs to ~5.0-5.7 by 26 min. Rank trend +0.48 / +0.63 / +0.74. These figures
+  include field-recording openers, which the arc check now skips (`arc_exclude_styles`). "Relaxed" falls in
   step. Loudness does *not* follow the build; quiet field-recording and piano tracks sit
   between louder ones.
 - **The texture palette** is field recordings / nature sound (rain, water, storms), Yosi
