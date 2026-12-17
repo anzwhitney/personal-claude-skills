@@ -77,9 +77,31 @@ class ReaderTest(unittest.TestCase):
                 ytm.get_reader().get_playlist("PLxxxxxxxx")
 
     def test_writer_without_credentials_says_how_to_fix(self):
-        with mock.patch.object(ytm, "AUTH_FILE", Path("/nonexistent/browser.json")):
-            with self.assertRaisesRegex(FileNotFoundError, "setup_auth.py"):
-                ytm.get_writer()
+        import youtube_api
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.object(ytm, "STATE_DIR", Path(tmp)), \
+             mock.patch.object(ytm, "AUTH_FILE", Path(tmp) / "browser.json"):
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "", "YTM_GOOGLE_OAUTH_JSON": ""}):
+                with self.assertRaisesRegex(youtube_api.CredentialsError, "setup_auth.py --google"):
+                    ytm.get_writer()
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "browser"}):
+                with self.assertRaisesRegex(FileNotFoundError, "setup_auth.py"):
+                    ytm.get_writer()
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "cookies"}):
+                with self.assertRaisesRegex(ValueError, "dataapi"):
+                    ytm.get_writer()
+
+    def test_writer_backend_selection(self):
+        import youtube_api
+
+        with mock.patch.object(youtube_api.DataApiWriter, "from_credentials", return_value="api"), \
+             mock.patch.object(ytm, "BrowserWriter", return_value="browser"), \
+             mock.patch.object(ytm, "AUTH_FILE", mock.Mock(exists=lambda: True)):
+            with mock.patch.dict(os.environ, {"YTM_WRITER": ""}):
+                self.assertEqual(ytm.get_writer(), "api")
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "browser"}):
+                self.assertEqual(ytm.get_writer(), "browser")
 
 
 class PlaylistReader(FakeClient):

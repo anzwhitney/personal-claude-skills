@@ -59,6 +59,7 @@ Usage:
     python3 build_playlist.py --show PLxxxx
     python3 build_playlist.py --protocol protocol.json --sync PLxxxx --plan plan.json --dry-run
     python3 build_playlist.py --protocol protocol.json --sync PLxxxx --plan plan.json
+    python3 build_playlist.py --protocol protocol.json --sync PLxxxx --plan plan.json --full-replace
 
     # Opt-in no-reuse tracking (add --exclude-dir DIR to any of the above too,
     # or bake "exclude_dir" into --protocol and drop --exclude-dir entirely):
@@ -73,6 +74,14 @@ Usage:
     python3 build_playlist.py --protocol protocol.json --check-availability    # pools + finished playlists
     python3 build_playlist.py --protocol protocol.json --prune-unavailable --dry-run   # candidate pools
 
+Reads (and so every --dry-run, --show and --check-availability) need no
+credentials. Live writes go through the YouTube Data API (YTM_WRITER=dataapi,
+the default; see setup_auth.py --google) at 50 quota units per track added,
+removed or moved, out of 10,000 a day; a live run prints what it used, and
+a --sync dry-run lists its edits and their cost. Writes estimated over
+YTM_QUOTA_WARN_UNITS (default 5000) print a warning first.
+YTM_WRITER=browser writes with browser cookies instead (temporary fallback).
+
 A successful --plan create does NOT mean the playlist is done -- listen to it
 first. If using --exclude-dir, the playlist is deliberately left out of the
 exclude-list until you run --finalize on it. Use --show to inspect a live
@@ -85,7 +94,6 @@ import json
 import os
 import re
 import sys
-import time
 from datetime import date
 from pathlib import Path
 
@@ -109,6 +117,8 @@ from ytm import (
     remove_from_exclude_list,
     resolve_entry,
 )
+from sync_ops import apply_ops, describe, plan_sync_ops
+from youtube_api import UNIT_COSTS, estimate_units, quota_note
 
 
 DEFAULT_PROTOCOL = {
@@ -192,12 +202,44 @@ def _make_writer(writer_factory=None):
 
 
 def cmd_list_playlists(writer_factory=None) -> int:
-    playlists = _make_writer(writer_factory).get_library_playlists(limit=None)
-    print(json.dumps(
-        [{"playlistId": p["playlistId"], "title": p["title"], "count": p.get("count")} for p in playlists],
-        indent=2, ensure_ascii=False,
-    ))
+    print(json.dumps(_make_writer(writer_factory).list_my_playlists(), indent=2, ensure_ascii=False))
     return 0
+
+
+DEFAULT_QUOTA_WARN_UNITS = 5000
+
+
+def _warn_if_costly(writer, units: int) -> None:
+    """Warn (never block) before a write expected to spend a big share of
+    the day's Data API quota."""
+    limit = int(os.environ.get("YTM_QUOTA_WARN_UNITS") or DEFAULT_QUOTA_WARN_UNITS)
+    if getattr(writer, "counts_units", False) and units > limit:
+        print(f"warning: this write is estimated at {quota_note(units)} Data API units, over "
+              f"YTM_QUOTA_WARN_UNITS={limit}. The quota resets at midnight Pacific time.", file=sys.stderr)
+
+
+def _report_units(writer) -> None:
+    if getattr(writer, "counts_units", False):
+        print(f"Data API units used: {quota_note(writer.units_used)}")
+
+
+def _verify_order(writer, playlist_id: str, target: list[str]) -> bool:
+    """Re-read the playlist and repair its order with the fewest edits. The
+    Data API can land rapid inserts out of order. Writers whose reads lag
+    their writes (diff_sync False) aren't checked."""
+    if not writer.diff_sync:
+        return True
+    items = writer.list_items(playlist_id)
+    if [i["videoId"] for i in items] == target:
+        return True
+    ops = plan_sync_ops(items, target)
+    print(f"Playlist order differs from the plan; repairing with {len(ops)} edit(s).")
+    apply_ops(writer, playlist_id, ops)
+    if [i["videoId"] for i in writer.list_items(playlist_id)] == target:
+        return True
+    print(f"warning: {playlist_id} still doesn't match the plan's order; check it with --show and "
+          "re-run --sync.", file=sys.stderr)
+    return False
 
 
 def cmd_add_exclude(client, exclude_dir: str, playlist_ids: list[str]) -> int:
@@ -236,22 +278,6 @@ def cmd_add_exclude_track(client, exclude_dir: str, queries: list[str]) -> int:
 def cmd_list_exclude_tracks(exclude_dir: str) -> int:
     print(json.dumps(load_exclude_tracks(exclude_dir), indent=2, ensure_ascii=False))
     return 0
-
-
-def _add_items_with_retry(writer, playlist_id: str, video_ids: list[str], attempts: int = 3) -> None:
-    """add_playlist_items can transiently 409 immediately after create_playlist
-    (observed empirically); retry with backoff rather than surfacing a spurious
-    failure on an otherwise-fine playlist."""
-    last_exc: Exception | None = None
-    for attempt in range(1, attempts + 1):
-        try:
-            writer.add_playlist_items(playlist_id, videoIds=video_ids, duplicates=True)
-            return
-        except Exception as exc:  # noqa: BLE001
-            last_exc = exc
-            if attempt < attempts:
-                time.sleep(2 * attempt)
-    raise last_exc
 
 
 def _in_vocal_exception_slot(track: dict, last_track: dict, vocal_policy: dict) -> bool:
@@ -767,16 +793,19 @@ def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dr
     all_video_ids = [t["videoId"] for phase in resolved_phases for t in phase["tracks"]]
 
     writer = _make_writer(writer_factory)
-    playlist_id = writer.create_playlist(
-        title=title,
-        description=protocol.get("description") or "Generated by yt-music-playlist skill.",
-        privacy_status=protocol.get("privacy_status") or "UNLISTED",
+    _warn_if_costly(writer, UNIT_COSTS["insert"] * (1 + len(all_video_ids)) + UNIT_COSTS["list"])
+    playlist_id = writer.create(
+        title,
+        protocol.get("description") or "Generated by yt-music-playlist skill.",
+        protocol.get("privacy_status") or "UNLISTED",
     )
-    _add_items_with_retry(writer, playlist_id, all_video_ids)
+    writer.add_all(playlist_id, all_video_ids)
+    _verify_order(writer, playlist_id, all_video_ids)
 
     print(f"\nCreated playlist: {title}")
     print(f"URL: https://music.youtube.com/playlist?list={playlist_id}")
     print(f"({len(all_video_ids)} tracks added.)")
+    _report_units(writer)
     if pin:
         _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     print("\nListen to it, then if you want to edit it:")
@@ -806,7 +835,7 @@ def cmd_show(client, playlist_id: str) -> int:
         unavailable = "  UNAVAILABLE" if track.get("isAvailable") is False else ""
         print(
             f"{format_mmss(cumulative):>8}  {artist} - {track.get('title')}  [{format_mmss(duration)}]{unavailable}"
-            f"  videoId={track.get('videoId')} setVideoId={track.get('setVideoId')}"
+            f"  videoId={track.get('videoId')}"
         )
         cumulative += duration
     print("-" * 90)
@@ -814,7 +843,7 @@ def cmd_show(client, playlist_id: str) -> int:
     return 0
 
 
-def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True, pin: bool = True, writer_factory=None) -> int:
+def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_dir: str | None, dry_run: bool, check_lyrics: bool = True, check_audio: bool = True, pin: bool = True, writer_factory=None, full_replace: bool = False) -> int:
     plan = json.loads(Path(plan_path).read_text())
     current = client.get_playlist(playlist_id, limit=None)
     current_tracks = current.get("tracks", [])
@@ -833,29 +862,58 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
         if not dry_run:
             return 1
 
+    target = [t["videoId"] for phase in resolved_phases for t in phase["tracks"]]
+    names = {t["videoId"]: _track_name(t) for t in current_tracks if t.get("videoId")}
+    names.update({t["videoId"]: f"{t['artist']} - {t['title']}" for p in resolved_phases for t in p["tracks"]})
+
     if dry_run:
+        current_items = [{"item_id": None, "videoId": t["videoId"]} for t in current_tracks if t.get("videoId")]
+        _print_sync_ops(current_items, target, names, full_replace)
         print(f"\nDry run only -- {playlist_id} was not modified.")
         return 0
 
-    # Removing an item needs its setVideoId, which only an authenticated read returns.
     writer = _make_writer(writer_factory)
-    removable = [
-        {"videoId": t["videoId"], "setVideoId": t["setVideoId"]}
-        for t in writer.get_playlist(playlist_id, limit=None).get("tracks", [])
-        if t.get("videoId") and t.get("setVideoId")
-    ]
-    if removable:
-        writer.remove_playlist_items(playlist_id, removable)
+    current_items = writer.list_items(playlist_id)
+    if full_replace or not writer.diff_sync:
+        _warn_if_costly(writer, UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target))
+        writer.delete_all(playlist_id, current_items)
+        writer.add_all(playlist_id, target)
+        summary = f"replaced {len(current_items)} track(s) with {len(target)} from the plan"
+    else:
+        ops = plan_sync_ops(current_items, target)
+        _warn_if_costly(writer, estimate_units(ops))
+        apply_ops(writer, playlist_id, ops)
+        summary = f"applied {len(ops)} edit(s)" if ops else "already matched the plan"
+    _verify_order(writer, playlist_id, target)
 
-    all_video_ids = [t["videoId"] for phase in resolved_phases for t in phase["tracks"]]
-    _add_items_with_retry(writer, playlist_id, all_video_ids)
-
-    print(f"\nSynced {playlist_id}: replaced {len(removable)} track(s) with {len(all_video_ids)} from the plan.")
+    print(f"\nSynced {playlist_id}: {summary}.")
+    _report_units(writer)
     if pin:
         _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     if exclude_dir:
         print("Still not finalized -- run --finalize once you confirm it's done.")
     return 0
+
+
+def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[str, str],
+                    full_replace: bool) -> None:
+    """What a live sync would do, and its Data API cost."""
+    if not full_replace and (os.environ.get("YTM_WRITER") or "").lower() == "browser":
+        print("\n(YTM_WRITER=browser: a live sync removes and re-adds every track; what follows is "
+              "what the Data API writer would do.)")
+    if full_replace:
+        units = UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target) + UNIT_COSTS["list"]
+        print(f"\nA live --full-replace sync would remove {len(current_items)} and add {len(target)} "
+              f"track(s): ~{quota_note(units)} Data API units.")
+        return
+    ops = plan_sync_ops(current_items, target)
+    if not ops:
+        print("\nThe live playlist already matches the plan: a sync would change nothing.")
+        return
+    print(f"\nA live sync would apply {len(ops)} edit(s), ~{quota_note(estimate_units(ops, lists=1))} "
+          "Data API units:")
+    for op in ops:
+        print(f"  {describe(op, names)}")
 
 
 def _unavailable_tracks(playlist: dict) -> list[dict]:
@@ -908,23 +966,26 @@ def cmd_check_availability(client, pool_ids: list[str], other_ids: list[str]) ->
 
 
 def cmd_prune_unavailable(client, playlist_ids: list[str], dry_run: bool, writer_factory=None) -> int:
-    # A live prune reads through the writer: removing needs each item's
-    # setVideoId, which unauthenticated reads don't return.
-    source = client if dry_run else _make_writer(writer_factory)
+    """Availability comes from the (unauthenticated) reader; removing needs
+    each item's id, which only the writer can list."""
+    writer = None if dry_run else _make_writer(writer_factory)
     removed = unreadable = 0
     for pid in playlist_ids:
-        playlist = _read_playlist(source, pid)
+        playlist = _read_playlist(client, pid)
         if playlist is None:
             unreadable += 1
             continue
-        bad = [t for t in _unavailable_tracks(playlist) if t.get("videoId") and (dry_run or t.get("setVideoId"))]
+        bad = [t for t in _unavailable_tracks(playlist) if t.get("videoId")]
         for t in bad:
             print(f"{'would remove' if dry_run else 'removing'} from {playlist.get('title')!r}: {_track_name(t)}")
         if bad and not dry_run:
-            source.remove_playlist_items(pid, [{"videoId": t["videoId"], "setVideoId": t["setVideoId"]} for t in bad])
+            bad_ids = {t["videoId"] for t in bad}
+            writer.delete_all(pid, [i for i in writer.list_items(pid) if i["videoId"] in bad_ids])
             print("  (removals can take several seconds to show up in a re-read of the playlist)")
         removed += len(bad)
     print(f"{removed} unavailable track(s) {'to remove' if dry_run else 'removed'} across {len(playlist_ids)} playlist(s).")
+    if writer is not None:
+        _report_units(writer)
     return 2 if unreadable else 0
 
 
@@ -951,8 +1012,9 @@ def main() -> int:
     parser.add_argument("--no-audio-check", action="store_true", help="skip a protocol's audio_policy analysis (audio columns and advisories); use for fast iteration")
     parser.add_argument("--no-pin", action="store_true", help="don't write resolved videoIds back into the plan file (by default a dry-run pins verified tracks, and a create/sync pins every track it used)")
     parser.add_argument("--pin", action="store_true", help=argparse.SUPPRESS)  # the default now; kept so old commands work
-    parser.add_argument("--show", metavar="PLAYLIST_ID", help="print a live playlist's current timeline (with setVideoId), then exit")
-    parser.add_argument("--sync", metavar="PLAYLIST_ID", help="reconcile a live, not-yet-finalized playlist to --plan (full replace, in plan order)")
+    parser.add_argument("--show", metavar="PLAYLIST_ID", help="print a live playlist's current timeline (with videoIds), then exit")
+    parser.add_argument("--sync", metavar="PLAYLIST_ID", help="reconcile a live, not-yet-finalized playlist to --plan with the fewest edits (a dry-run lists them and their quota cost)")
+    parser.add_argument("--full-replace", action="store_true", help="with --sync: remove every track and re-add the plan's (the old algorithm; costs ~50 Data API units per track removed and added)")
     parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the protocol's candidate_playlists plus the exclude-list's finished playlists")
     parser.add_argument("--prune-unavailable", nargs="*", metavar="PLAYLIST_ID", help="remove unavailable tracks (honors --dry-run); with no ids, prunes the protocol's candidate_playlists only")
     parser.add_argument("--finalize", metavar="PLAYLIST_ID", help="record a playlist's tracks as used so they won't be reused in future runs, then exit")
@@ -1011,7 +1073,7 @@ def main() -> int:
     if args.show:
         return cmd_show(client, args.show)
     if args.sync:
-        return cmd_sync(client, args.sync, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=not args.no_pin)
+        return cmd_sync(client, args.sync, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=not args.no_pin, full_replace=args.full_replace)
     if args.finalize:
         return cmd_finalize(client, exclude_dir, args.finalize)
     return cmd_plan(client, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=not args.no_pin)
