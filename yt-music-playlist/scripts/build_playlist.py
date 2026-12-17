@@ -358,13 +358,32 @@ def _apply_audio_checks(
         if max_tempo is not None and t["tempo_ratio"] is not None and t["tempo_ratio"] > max_tempo:
             issues.append(f"[{where}] tempo jump (x{t['tempo_ratio']:.2f}) {pair}")
 
+    issues.extend(_arc_issues(resolved_phases, segment_configs, audio_policy))
+
+
+def _arc_issues(resolved_phases: list[dict], segment_configs: dict[str, dict],
+                audio_policy: dict) -> list[str]:
+    """Advisories for segments whose intensity arc runs against their
+    configured "arc": any single step against it beyond arc_tolerance, and an
+    overall rank trend below arc_min_correlation. Tracks whose top styles
+    match audio_policy["arc_exclude_styles"] (e.g. field recordings, whose
+    arousal score is noise) are left out of both checks."""
+    issues: list[str] = []
     metric = audio_policy.get("arc_metric") or "arousal"
     tolerance = audio_policy.get("arc_tolerance") or 0
     min_corr = audio_policy.get("arc_min_correlation")
+    exclude = [s.casefold() for s in audio_policy.get("arc_exclude_styles") or []]
     for phase in resolved_phases:
         arc = (segment_configs.get(phase["name"]) or {}).get("arc")
+        if arc not in ("rising", "falling"):
+            continue
         tracks = [t for t in phase["tracks"] if t.get("audio") and t["audio"].get(metric) is not None]
-        if arc not in ("rising", "falling") or len(tracks) < 2:
+        skipped = [t for t in tracks if _arc_excluded(t["audio"], exclude)]
+        if skipped:
+            issues.append(f"[{phase['name']}] arc check skips {', '.join(exclude)} track(s): "
+                          + ", ".join(_label(t) for t in skipped))
+            tracks = [t for t in tracks if t not in skipped]
+        if len(tracks) < 2:
             continue
         sign = 1 if arc == "rising" else -1
         for a, b in zip(tracks, tracks[1:]):
@@ -379,6 +398,16 @@ def _apply_audio_checks(
         if min_corr is not None and len(values) >= 3 and corr < min_corr:
             issues.append(f"[{phase['name']}] arc should be {arc} overall, but {metric} barely follows it "
                           f"(trend {corr:+.2f} < {min_corr}): {', '.join(f'{v:.1f}' for v in values)}")
+    return issues
+
+
+# The timeline shows a track's top two styles; arc exclusion looks at the same.
+ARC_EXCLUDE_TOP_STYLES = 2
+
+
+def _arc_excluded(feats: dict, exclude: list[str]) -> bool:
+    styles = [name.casefold() for name, _ in (feats.get("styles") or [])[:ARC_EXCLUDE_TOP_STYLES]]
+    return any(e in name for e in exclude for name in styles)
 
 
 def _rank_correlation(values: list[float]) -> float:
