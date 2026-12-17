@@ -109,6 +109,30 @@ def parse_title(title: str | None) -> tuple[set[str], set[str]]:
     return {c for c in cores if c}, tags
 
 
+_MOVEMENT_PREFIX = re.compile(r"^\s*(?:[IVXivx]+|\d+)\.\s+(?=\S)")
+_COMPOSER_PREFIX = re.compile(r"^([^:]+):\s*(\S.*)$")
+
+
+def candidate_cores(title: str | None, artists: list[str] = ()) -> set[str]:
+    """parse_title()'s cores for a search result's title, plus the title
+    without a movement number ("III. Break" -> "break") or a composer prefix
+    naming one of its artists ("Richter: Autumn 1 (2022)" by Max Richter ->
+    "autumn 1"). Only results get these extra cores, so a query's own number
+    or prefix still has to match."""
+    cores, _ = parse_title(title)
+    title = title or ""
+    stripped = _MOVEMENT_PREFIX.sub("", title)
+    if stripped != title:
+        cores |= parse_title(stripped)[0]
+    m = _COMPOSER_PREFIX.match(title)
+    if m:
+        prefix = fold(m.group(1)).split()
+        artist_words = {w for a in artists for w in _artist_norm(a).split()}
+        if prefix and set(prefix) <= artist_words:
+            cores |= parse_title(m.group(2))[0]
+    return cores
+
+
 def parse_query(query: str) -> tuple[str | None, str]:
     """Split "Artist - Title" on the first " - ". (None, query) if no separator."""
     m = re.split(r"\s+[-–—]\s+", query.strip(), maxsplit=1)
@@ -158,14 +182,15 @@ def numbers(core: str) -> list[int]:
     return [int(w) if w.isdigit() else _ROMAN[w] for w in core.split() if w.isdigit() or w in _ROMAN]
 
 
-def title_match(query_title: str, candidate_title: str, candidate_album: str | None = None) -> tuple[str, float]:
+def title_match(query_title: str, candidate_title: str, candidate_album: str | None = None,
+                candidate_artists: list[str] = ()) -> tuple[str, float]:
     """("exact" | "close" | "number" | "none", similarity) on core titles.
 
     "number": the titles are near-identical but a number differs ("Piano IV"
     vs "Piano II", "Autumn Music 2" vs "1") -- a different track, however
     high the similarity."""
     q_cores, _ = parse_title(query_title)
-    c_cores, _ = parse_title(candidate_title)
+    c_cores = candidate_cores(candidate_title, candidate_artists)
     if q_cores & c_cores:
         return "exact", 1.0
     # Query padded with album words, e.g. "Pulse At The Centre Of Being Unspoken Words".
@@ -227,7 +252,7 @@ def match_track(query: str | None, candidate: dict[str, Any], album_hint: str | 
         close = close or a_kind == "close"
     score += {"primary": 4, "credited": 3, "close": 2, "none": 0}[a_kind]
 
-    t_kind, t_sim = title_match(q_title, title, album)
+    t_kind, t_sim = title_match(q_title, title, album, artists)
     if t_kind == "none":
         problems.append(f"title {title!r} != {q_title!r}")
     elif t_kind == "number":

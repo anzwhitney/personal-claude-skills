@@ -159,6 +159,19 @@ class FeedbackCases(unittest.TestCase):
         self.assertEqual(self.status("Angele Dubeau - Autumn Music 2", one), "mismatch")
         self.assertEqual(self.status("Angele Dubeau - Autumn Music 1", one), "ok")
 
+    def test_composer_prefix(self):
+        autumn = c("r1", ["Max Richter"], "Richter: Autumn 1 (2022)", "The New Four Seasons", 150)
+        self.assertEqual(self.status("Max Richter - Autumn 1", autumn), "ok")
+        self.assertEqual(self.status("Max Richter - Richter: Autumn 1 (2022)", autumn), "ok")
+        vivaldi = c("v1", ["Max Richter"], "Vivaldi: Autumn 1")
+        self.assertEqual(self.status("Max Richter - Autumn 1", vivaldi), "mismatch")
+
+    def test_movement_number(self):
+        brk = c("b3", ["Algal Bloom"], "III. Break", "Break Interval Music", 300)
+        self.assertEqual(self.status("Algal Bloom - Break", brk), "ok")
+        self.assertEqual(self.status("Algal Bloom - III. Break", brk), "ok")
+        self.assertEqual(self.status("Algal Bloom - II. Break", brk), "mismatch")
+
 
 if __name__ == "__main__":
     unittest.main()
