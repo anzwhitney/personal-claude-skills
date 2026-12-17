@@ -1,7 +1,9 @@
-"""Tests for ytm's track identity (run: python3 -m unittest discover scripts)."""
+"""Tests for ytm's track identity and command-line helper
+(run: python3 -m unittest discover scripts)."""
+import argparse
 import unittest
 
-from ytm import UsedTracks, label_key, same_length, track_key
+from ytm import UsedTracks, label_key, parse_args_with_video_ids, same_length, track_key
 
 
 class TrackKeyTest(unittest.TestCase):
@@ -93,6 +95,17 @@ class UsedTracksTest(unittest.TestCase):
         self.assertTrue(same_length(236, 241))
         self.assertFalse(same_length(236, 242))
         self.assertTrue(same_length(None, 242))
+
+
+class VideoIdArgsTest(unittest.TestCase):
+    def test_nargs_option_takes_dash_led_ids(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--add-exclude-track", nargs="+")
+        parser.add_argument("-n", type=int)
+        args = parse_args_with_video_ids(
+            parser, ["--add-exclude-track", "-X4JPBx0Ez0", "Artist - Title", "-n", "3"])
+        self.assertEqual(args.add_exclude_track, ["-X4JPBx0Ez0", "Artist - Title"])
+        self.assertEqual(args.n, 3)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -54,9 +53,7 @@ from audio import (
     summary_columns,
     transition,
 )
-from ytm import entry_label, get_client, parse_args_with_video_ids, resolve_entry
-
-VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+from ytm import VIDEO_ID_RE, entry_label, get_client, parse_args_with_video_ids, resolve_entry
 
 
 def resolve_items(client, entries: list) -> list[dict]:
