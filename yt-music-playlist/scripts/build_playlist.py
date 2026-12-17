@@ -487,6 +487,14 @@ def _add_match_issues(phase: str, entry: dict, track: dict, issues: list[str]) -
                       f'-- {{"query": {json.dumps(label, ensure_ascii=False)}, "videoId": "..."}} -- to accept a track explicitly')
     elif match["status"] == "close":
         issues.append(f"[{phase}] approximate match (check it): {label!r} -> {got}")
+    elif match.get("query_status") == "mismatch":
+        # Advisory, since pinning is how to accept a mismatch on purpose; but
+        # with dry-runs pinning automatically, the likelier cause is a query
+        # edited while its old videoId stayed.
+        problems = "; ".join(n.removeprefix("pinned despite: ") for n in match["notes"])
+        issues.append(f"[{phase}] PINNED TRACK DOESN'T MATCH ITS QUERY (did you change the query and keep "
+                      f"the old videoId? Delete the videoId to re-resolve): {label!r} -> {got}: {problems}")
+        return
     for note in match["notes"]:
         issues.append(f"[{phase}] resolution note: {label!r} -> {got}: {note}")
 
