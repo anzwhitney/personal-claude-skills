@@ -149,6 +149,16 @@ class FeedbackCases(unittest.TestCase):
         self.assertEqual(self.status("Crackling Flame Sound (1 Hour)", flame), "ok")
         self.assertEqual(parse_title("Rain - 10 Hours Loop")[1], {"10 hour", "loop"})
 
+    def test_numbered_titles_must_agree(self):
+        two = c("p2", ["Rainfall Keys"], "Thunderstorm Piano II", dur=180)
+        m = match_track("Rainfall Keys - Thunderstorm Piano IV", two)
+        self.assertEqual(m["status"], "mismatch")
+        self.assertIn("number differs", m["problems"][0])
+        self.assertEqual(self.status("Rainfall Keys - Thunderstorm Piano 2", two), "close")
+        one = c("a1", ["Angèle Dubeau"], "Autumn Music 1")
+        self.assertEqual(self.status("Angele Dubeau - Autumn Music 2", one), "mismatch")
+        self.assertEqual(self.status("Angele Dubeau - Autumn Music 1", one), "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

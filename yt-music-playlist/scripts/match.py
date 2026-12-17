@@ -149,8 +149,21 @@ def artist_match(query_artist: str, candidate_artists: list[str]) -> tuple[str, 
     return "none", None
 
 
+_ROMAN = {r: i for i, r in enumerate(
+    "i ii iii iv v vi vii viii ix x xi xii xiii xiv xv xvi xvii xviii xix xx".split(), 1)}
+
+
+def numbers(core: str) -> list[int]:
+    """The number tokens in a folded title, arabic or roman (i-xx), as values."""
+    return [int(w) if w.isdigit() else _ROMAN[w] for w in core.split() if w.isdigit() or w in _ROMAN]
+
+
 def title_match(query_title: str, candidate_title: str, candidate_album: str | None = None) -> tuple[str, float]:
-    """("exact" | "close" | "none", similarity) on core titles."""
+    """("exact" | "close" | "number" | "none", similarity) on core titles.
+
+    "number": the titles are near-identical but a number differs ("Piano IV"
+    vs "Piano II", "Autumn Music 2" vs "1") -- a different track, however
+    high the similarity."""
     q_cores, _ = parse_title(query_title)
     c_cores, _ = parse_title(candidate_title)
     if q_cores & c_cores:
@@ -160,8 +173,11 @@ def title_match(query_title: str, candidate_title: str, candidate_album: str | N
         album = fold(candidate_album)
         if any(f"{c} {album}" in q_cores for c in c_cores):
             return "exact", 1.0
-    best = max((SequenceMatcher(None, q, c).ratio() for q in q_cores for c in c_cores), default=0.0)
-    return ("close" if best >= FUZZY_OK else "none"), best
+    best, q, c = max(((SequenceMatcher(None, q, c).ratio(), q, c) for q in q_cores for c in c_cores),
+                     default=(0.0, "", ""))
+    if best < FUZZY_OK:
+        return "none", best
+    return ("number" if numbers(q) != numbers(c) else "close"), best
 
 
 def parse_duration(value: Any) -> int | None:
@@ -214,6 +230,8 @@ def match_track(query: str | None, candidate: dict[str, Any], album_hint: str | 
     t_kind, t_sim = title_match(q_title, title, album)
     if t_kind == "none":
         problems.append(f"title {title!r} != {q_title!r}")
+    elif t_kind == "number":
+        problems.append(f"title {title!r} != {q_title!r} (number differs)")
     elif t_kind == "close":
         notes.append(f"title only approximately matches ({t_sim:.0%})")
         close = True
