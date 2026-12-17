@@ -251,6 +251,12 @@ def dashless_match(query: str, title: str, artists: list[str], album: str | None
     return max(found, key=lambda f: (f[1] == "exact", f[0] == "primary", f[2]), default=None)
 
 
+def artist_in_query(query: str, artist: str) -> bool:
+    """Whether an artist's name occurs as whole words in a query, e.g.
+    "Tibetan Eclipse" in "Tibetan Eclipse Thunder Bliss"."""
+    return bool(_artist_norm(artist)) and bool(_find(fold(query).split(), _artist_norm(artist).split()))
+
+
 def parse_duration(value: Any) -> int | None:
     """Accept seconds (int/str) or "m:ss"."""
     if value is None or value == "":
