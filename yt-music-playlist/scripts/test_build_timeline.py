@@ -58,6 +58,17 @@ class BuildTimelineTest(unittest.TestCase):
         _, issues = self.timeline([{"qurey": "typo"}])
         self.assertTrue(any("INVALID ENTRY" in i for i in build_playlist.blocking_issues(issues)), issues)
 
+    def test_bare_video_id(self):
+        phases, issues = self.timeline(["DUsUQCrXYYY"])
+        self.assertEqual(phases[0]["tracks"][0]["title"], "Four Tones Reflected")
+        self.assertEqual(build_playlist.blocking_issues(issues), [])
+
+    def test_one_word_query_read_as_video_id_says_how_to_fix(self):
+        _, issues = self.timeline(["Thunderbird"])
+        self.assertEqual(len(build_playlist.blocking_issues(issues)), 1)
+        self.assertIn('NOT FOUND (pinned videoId Thunderbird)', issues[0])
+        self.assertIn('write it as {"query": "Thunderbird"}', issues[0])
+
 
 if __name__ == "__main__":
     unittest.main()
