@@ -143,6 +143,24 @@ class FeedbackCases(unittest.TestCase):
     def status(self, query, cand):
         return match_track(query, cand)["status"]
 
+    def test_wrong_top_hits_are_mismatches(self):
+        for query, artists, title in [
+            ("Max Cooper - Pulse At The Centre Of Being", ["Max Cooper"], "Repetition (feat. James Yorkston)"),
+            ("Max Richter - Richter: Autumn 1 (2022)", ["Max Richter"], "Elena & Lila"),
+            ("Fireplace Studio - Calm Campfires Sounds", ["Fireplace Studio"], "Burning Campfires Sound"),
+            ("Angèle Dubeau - Autumn Music 2", ["Angèle Dubeau"], "The Journey, not the Destination"),
+            ("Max Cooper - Penrose Tiling", ["Max Cooper"], "Perpetual Motion"),
+            ("Rainfall Keys - Thunderstorm Piano IV", ["The Cranberries"], "Zombie"),
+            ("Springy Sensations - Rain and Thunder (Piano Music)", ["Cardi B", "Megan Thee Stallion"], "WAP"),
+            ("Rainfall Keys - Thunderstorm Piano II", ["Toto"], "Africa"),
+            ("Echo Collective - From Last Night's Rain", ["Slumber Echo"], "Harmonic Rain Slumber Echo"),
+            ("Tibetan Eclipse - Thunderstorm Rhythm", ["Tibetan Eclipse"], "Thunder Bliss"),
+            ("Tibetan Eclipse Thunder Bliss", ["Tibetan Eclipse"], "Thunderstorm Rhythm"),
+            ("Gas - Pop 1", ["Lady Gaga"], "Poker Face"),
+        ]:
+            with self.subTest(query=query):
+                self.assertEqual(self.status(query, c("x", artists, title)), "mismatch")
+
     def test_hour_long_upload_is_a_variant(self):
         flame = c("f", ["Fireplace Studio"], "Crackling Flame Sound (1 Hour)", dur=3600)
         self.assertEqual(self.status("Crackling Flame Sound", flame), "mismatch")
@@ -171,6 +189,46 @@ class FeedbackCases(unittest.TestCase):
         self.assertEqual(self.status("Algal Bloom - Break", brk), "ok")
         self.assertEqual(self.status("Algal Bloom - III. Break", brk), "ok")
         self.assertEqual(self.status("Algal Bloom - II. Break", brk), "mismatch")
+
+    # Queries without " - ": what sessions fell back to when dashed ones resolved wrongly.
+    def test_dashless_artist_and_title(self):
+        piece = c("mp", ["Max Cooper"], "The Missing Piece", "Unspoken Words", 330)
+        motion = c("pm", ["Max Cooper"], "Perpetual Motion (Edit)", "Unspoken Words", 240)
+        self.assertEqual(self.status("Max Cooper The Missing Piece", piece), "ok")
+        self.assertEqual(self.status("Max Cooper The Missing Piece", motion), "mismatch")
+        self.assertEqual(best("Max Cooper The Missing Piece", [motion, piece])["videoId"], "mp")
+
+    def test_dashless_with_album_words(self):
+        brk = c("b3", ["Algal Bloom"], "III. Break", "Break Interval Music", 300)
+        self.assertEqual(self.status("Algal Bloom Break Interval Music", brk), "ok")
+        penrose = c("pt", ["Max Cooper"], "Penrose Tiling", "Unspoken Words", 380)
+        self.assertEqual(self.status("Max Cooper Penrose Tiling Unspoken Words", penrose), "ok")
+        self.assertEqual(self.status("Max Cooper Penrose Tiling", penrose), "ok")
+
+    def test_dashless_similar_artist_rejected(self):
+        red_tide = c("rt", ["Algae Bloom"], "Red Tide", "Red Tide", 420)
+        self.assertEqual(self.status("Algal Bloom III. Break", red_tide), "mismatch")
+        self.assertEqual(self.status("Algae Bloom Break", c("b", ["Algal Bloom"], "Break")), "mismatch")
+
+    def test_dashless_unexplained_words_are_close(self):
+        pop = c("gp", ["Gas"], "Pop 1", "Pop", 600)
+        m = match_track("Wolfgang Voigt Gas Pop 1", pop)
+        self.assertEqual(m["status"], "close")
+        self.assertTrue(any("doesn't explain" in n for n in m["notes"]))
+        gaga = c("lg", ["Lady Gaga"], "Pop 1", None, 200)  # same title, other artist
+        self.assertEqual(self.status("Wolfgang Voigt Gas Pop 1", gaga), "mismatch")
+
+    def test_dashless_title_only_needs_the_whole_query(self):
+        penrose = c("pt", ["Max Cooper"], "Penrose Tiling", "Unspoken Words", 380)
+        self.assertEqual(self.status("Penrose Tiling", penrose), "ok")
+        self.assertEqual(self.status("Rain Penrose Tiling", penrose), "mismatch")
+        origins = c("or", ["Max Cooper"], "Origins (Live at the Acropolis)")
+        self.assertEqual(self.status("Penrose Tiling", origins), "mismatch")
+
+    def test_dashless_version_words(self):
+        live = c("lv", ["Max Cooper"], "Origins (Live at the Acropolis)")
+        self.assertEqual(self.status("Max Cooper Origins", live), "mismatch")
+        self.assertEqual(self.status("Max Cooper Origins Live", live), "ok")
 
 
 if __name__ == "__main__":

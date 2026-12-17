@@ -14,10 +14,20 @@ descriptive title suffixes such as "(2008 Digital Remaster)", "(feat. X)" or
 tag the query didn't ask for, or lacking one the query asked for, is a
 mismatch (put the tag in the query, or pin the variant, to accept it).
 
+A query without " - " ("Max Cooper The Missing Piece", "Max Cooper Penrose
+Tiling Unspoken Words") matches when the result's title and one of its
+artists both occur in it as whole words; words left over that aren't the
+result's artist, album or version tags make it only "close". Without an
+artist in it, such a query must equal the result's title.
+
+Titles that are near-identical but differ in a number ("Piano IV" vs
+"Piano II") are different tracks: a mismatch, however similar.
+
 Statuses, from match_track():
   "ok"       artist and title match.
   "close"    match only after fuzzy comparison (ratio >= FUZZY_OK) -- usually
-             spelling, e.g. Centre/Center. Advisory.
+             spelling, e.g. Centre/Center -- or a dash-less query with
+             unexplained words. Advisory.
   "mismatch" artist or title differs, the version tags differ (e.g. a Live
              or Remix variant), or an album/duration hint isn't met.
              Blocking in build_playlist.py.
@@ -205,6 +215,37 @@ def title_match(query_title: str, candidate_title: str, candidate_album: str | N
     return ("number" if numbers(q) != numbers(c) else "close"), best
 
 
+def _find(words: list[str], seq: list[str], taken: set[int] = frozenset()) -> list[range]:
+    """Every position where seq occurs contiguously in words, avoiding taken."""
+    n = len(seq)
+    return [range(i, i + n) for i in range(len(words) - n + 1)
+            if n and words[i:i + n] == seq and not taken.intersection(range(i, i + n))]
+
+
+def dashless_match(query: str, title: str, artists: list[str], album: str | None) -> tuple[str, str] | None:
+    """Match a query written without " - ", e.g. "Max Cooper The Missing
+    Piece" or "Max Cooper Penrose Tiling Unspoken Words": the result's title
+    and one of its artists must each occur in the query as whole words.
+
+    Returns (artist_kind, title_kind) or None if the query doesn't contain
+    both. title_kind is "exact" when every remaining word is accounted for
+    by the result's artists, album or version tags, else "close" (e.g.
+    "Wolfgang Voigt Gas Pop 1" for Gas's "Pop 1": "wolfgang voigt" is
+    unexplained)."""
+    words = fold(query).split()
+    known = {w for a in artists for w in _artist_norm(a).split()} | set(fold(album).split())
+    known |= {w for tag in parse_title(title)[1] for w in tag.split()}
+    found: list[tuple[str, str]] = []
+    for core in candidate_cores(title, artists):
+        for t_span in _find(words, core.split()):
+            for i, artist in enumerate(artists):
+                for part in dict.fromkeys([_artist_norm(artist), *_artist_parts(artist)]):
+                    for a_span in _find(words, part.split(), set(t_span)):
+                        rest = {w for j, w in enumerate(words) if j not in t_span and j not in a_span}
+                        found.append(("primary" if i == 0 else "credited", "exact" if rest <= known else "close"))
+    return max(found, key=lambda f: (f[1] == "exact", f[0] == "primary"), default=None)
+
+
 def parse_duration(value: Any) -> int | None:
     """Accept seconds (int/str) or "m:ss"."""
     if value is None or value == "":
@@ -240,7 +281,15 @@ def match_track(query: str | None, candidate: dict[str, Any], album_hint: str | 
     score = 0.0
     close = False
 
-    if q_artist is None:
+    dashless = dashless_match(query, title, artists, album) if q_artist is None else None
+    if dashless:
+        a_kind, t_kind = dashless
+        if a_kind == "credited":
+            notes.append(f"query names a credited artist, but the primary artist is {artists[0]!r}")
+        if t_kind == "close":
+            notes.append("query has words the result doesn't explain (not its artist, title or album)")
+            close = True
+    elif q_artist is None:
         notes.append('query has no "Artist - Title" separator; artist not verified')
         a_kind = "primary"
     else:
@@ -252,18 +301,21 @@ def match_track(query: str | None, candidate: dict[str, Any], album_hint: str | 
         close = close or a_kind == "close"
     score += {"primary": 4, "credited": 3, "close": 2, "none": 0}[a_kind]
 
-    t_kind, t_sim = title_match(q_title, title, album, artists)
+    t_kind, t_sim = (dashless[1], 1.0) if dashless else title_match(q_title, title, album, artists)
     if t_kind == "none":
         problems.append(f"title {title!r} != {q_title!r}")
     elif t_kind == "number":
         problems.append(f"title {title!r} != {q_title!r} (number differs)")
-    elif t_kind == "close":
+    elif t_kind == "close" and not dashless:
         notes.append(f"title only approximately matches ({t_sim:.0%})")
         close = True
     score += 4 * t_sim
 
     _, q_tags = parse_title(q_title)
     _, c_tags = parse_title(title)
+    if dashless:  # a tag's words anywhere in the query ask for it
+        words = set(fold(query).split())
+        q_tags |= {t for t in c_tags if set(t.split()) <= words}
     if q_tags - c_tags:
         problems.append(f"query asks for {', '.join(sorted(q_tags - c_tags))} version, got {title!r}")
     extra = c_tags - q_tags
