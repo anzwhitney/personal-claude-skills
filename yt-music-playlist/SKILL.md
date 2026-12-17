@@ -10,8 +10,9 @@ a consuming skill) before handing a plan to `scripts/build_playlist.py`.
 
 All scripts run via the dedicated venv's python:
 `~/.local/share/yt-music-playlist/venv/bin/python3 scripts/<script>.py`. If that venv doesn't
-exist yet, create it and install `requirements.txt` first (see
-`references/ytmusicapi-guide.md`). Auth and the lyrics cache are shared across every consumer
+exist yet, create it with Python 3.13 or older and install `requirements.txt` first (see
+`references/ytmusicapi-guide.md` "Install": `uv venv --python 3.13` has no pip, so install with
+`uv pip install --python`). Auth and the lyrics cache are shared across every consumer
 of this skill.
 
 ## Optional audio analysis
@@ -46,7 +47,7 @@ invokes this skill's `build_playlist.py` with it.
 
 ## Workflow
 
-1. **Preflight.** Ensure the venv exists and `ytmusicapi` is installed. Run
+1. **Preflight.** Ensure the venv exists (Python ≤3.13) and `ytmusicapi` is installed. Run
    `scripts/setup_auth.py` — it verifies existing auth with a live search, or walks the user
    through capturing browser headers if none exists yet or the existing ones are stale.
 

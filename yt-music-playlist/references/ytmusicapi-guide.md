@@ -4,13 +4,28 @@ Docs: https://ytmusicapi.readthedocs.io/ · Repo: https://github.com/sigma67/ytm
 
 ## Install
 
-Homebrew Python (3.11 on this machine) enforces PEP 668 (externally-managed environment), so
-install into a dedicated venv rather than system Python:
+Install into a dedicated venv rather than system Python (Homebrew Python enforces PEP 668, an
+externally-managed environment). Use **Python 3.13 or older**: the optional audio layer pins
+`essentia-tensorflow`, which has no wheels for 3.14.
+
+Recommended, with [uv](https://docs.astral.sh/uv/) (it fetches 3.13 if the machine lacks it):
 
 ```bash
-python3 -m venv ~/.local/share/yt-music-playlist/venv
+uv venv --python 3.13 ~/.local/share/yt-music-playlist/venv
+uv pip install --python ~/.local/share/yt-music-playlist/venv/bin/python -r requirements.txt
+```
+
+`uv venv` creates a venv **without pip**, so install with `uv pip install --python <venv python>`
+as above, not `venv/bin/pip` (or create it with `uv venv --seed` to include pip). Without uv:
+
+```bash
+python3.13 -m venv ~/.local/share/yt-music-playlist/venv
 ~/.local/share/yt-music-playlist/venv/bin/pip install -r requirements.txt
 ```
+
+python.org builds of Python ship without a CA bundle; the audio layer's model downloads verify
+against `certifi` (installed with `requirements-audio.txt`) for that reason, unless
+`SSL_CERT_FILE`/`SSL_CERT_DIR` point elsewhere.
 
 Run every script through that venv's python, e.g.:
 
