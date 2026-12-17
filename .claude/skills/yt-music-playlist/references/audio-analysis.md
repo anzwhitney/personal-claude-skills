@@ -37,7 +37,8 @@ The venv must be Python 3.13 or older (see `ytmusicapi-guide.md` "Install").
 **Cost:**
 - ~15-30s per uncached track, since download + analysis runs on CPU;
 - instant on cache hits (`audio-features.json`, with similarity vectors in
-  `audio-embeddings.json`, both under `STATE_DIR`);
+  `audio-embeddings.json`, both under `DATA_DIR`: the private data repo when present, see
+  `data-repo.md`);
 - YouTube intermittently answers a stream request with 403; `fetch_audio` retries with backoff.
 
 **Features and what they're good for:**
@@ -79,7 +80,7 @@ check off):
   - **Your verdicts override it.** After listening, record one with
     `analyze_tracks.py --mark-voice salient|ok|clear TRACK...`. `salient` flags the track
     whatever its score; `ok` means no voice, or only unobtrusive background, and silences the
-    flag. Verdicts live in `~/.local/share/yt-music-playlist/voice-verdicts.json`, keyed by
+    flag. Verdicts live in `voice-verdicts.json` under `DATA_DIR` (the data repo), keyed by
     videoId. A track without its own verdict inherits one from another upload of the same
     recording (same `ytm.track_key()` and length; see `exclude-lists.md`).
   - No threshold separates real voice from texture. In testing, Kerala (40%) scored below

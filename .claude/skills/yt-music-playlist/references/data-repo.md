@@ -1,0 +1,91 @@
+# The private data repo
+
+This skills repo is public. Everything personal the playlist skills accumulate lives in a
+separate **private** repo, `anzwhitney/personal-playlist-data`, so it follows the user to every
+machine and cloud session without being published:
+
+```
+personal-playlist-data/
+  .ytm-data-root                 # marker: its presence identifies the data root
+  README.md
+  yt-music-playlist/
+    lyrics-cache.json  audio-features.json  audio-embeddings.json  voice-verdicts.json
+    plans/                       # <YYYY-MM-DD>-<slug>.json
+  ketamine-infusion-playlist/
+    exclude-playlists.json  exclude-tracks.json
+    plans/                       # <YYYY-MM-DD>-<theme-slug>.json, pinned by dry-runs
+```
+
+Disposable per-machine state stays in `STATE_DIR` (`~/.local/share/yt-music-playlist`): auth
+files, `catalog-cache.json`, audio `models/` and `audio-tmp/`, the venv.
+
+## How the skills find it
+
+`ytm.data_root()` returns the first of these that holds a `.ytm-data-root` file:
+
+1. `$YTM_DATA_ROOT`. It must carry the marker; if not, scripts stop with an error.
+2. A sibling of the skills checkout: `<parent of the skills repo>/<name>`. Covers
+   `~/personal-claude-skills` and its worktrees, and cloud sessions that clone both repos side
+   by side.
+3. `~/<name>`.
+
+`<name>` is `$YTM_DATA_REPO_NAME`, default `personal-playlist-data`. If none is found the skills
+run in **legacy mode**: data stays in the old `~/.local/share` paths, plans go to `/tmp`, and
+`datarepo.sh` does nothing.
+
+| Env var | Effect |
+|---|---|
+| `YTM_DATA_ROOT` | Use exactly this data root. |
+| `YTM_DATA_REPO_NAME` | The directory name looked for in steps 2 and 3. |
+| `YTM_DATA_DIR` | Override just the engine's cache dir (default `<data root>/yt-music-playlist`). |
+
+What goes where:
+
+- Engine caches and voice verdicts: `<data root>/yt-music-playlist/`.
+- Exclude lists: `<data root>/<protocol "data_subdir">/`. The ketamine protocol uses
+  `ketamine-infusion-playlist`. `--exclude-dir` still overrides it, and the protocol's
+  `exclude_dir` is the legacy fallback.
+- Plans: `ytm.plans_dir(subdir)`, i.e. `<data root>/<subdir>/plans/`.
+- In a cloud session (`CLAUDE_CODE_REMOTE=true`) with no data root, live creates, syncs and
+  exclude-list edits that would rely on a legacy per-machine path are refused (exit 2).
+  Dry-runs warn and go on.
+
+## Saving
+
+`scripts/datarepo.sh` keeps it in sync:
+
+- `datarepo.sh pull` at session start.
+- `datarepo.sh save "<message>"` after a live create or sync, `--finalize`, exclude-list edits,
+  `--mark-voice`, or an analysis run that grew the caches. It commits everything, rebases onto
+  the remote and pushes, **straight to the data repo's default branch**: it's single-user data,
+  and a branch per session would leave the next session reading stale exclude lists.
+- It never force-pushes. On a rebase conflict it aborts the rebase, keeps the local commit,
+  names the conflicting files and exits 3; merge by hand in the data repo.
+
+## Setup (once, by the user)
+
+```bash
+# 1. Create the private repo and clone it next to the skills repo
+gh repo create anzwhitney/personal-playlist-data --private \
+  --description "Private data for personal-claude-skills playlist skills"
+git clone git@github.com:anzwhitney/personal-playlist-data.git ~/personal-playlist-data
+
+# 2. Import existing local data: dry-run first, then for real. It copies only the exclude
+#    lists, lyrics cache, audio caches and voice verdicts (never auth files or keys), writes
+#    the marker and a README, and never runs git.
+PY=~/.local/share/yt-music-playlist/venv/bin/python3
+S=~/personal-claude-skills/.claude/skills/yt-music-playlist/scripts
+$PY $S/import_local_data.py --to ~/personal-playlist-data --dry-run
+$PY $S/import_local_data.py --to ~/personal-playlist-data
+cd ~/personal-playlist-data && git status && git add -A \
+  && git commit -m "Import local playlist data" && git push -u origin HEAD
+
+# 3. Let cloud sessions reach it: install the Claude GitHub App on this repo
+#    (https://github.com/apps/claude/installations/new -> Only select repositories -> add it),
+#    unless GitHub is already connected for all repositories.
+```
+
+Check it locally: a ketamine `--dry-run` prints
+`exclude lists: ~/personal-playlist-data/ketamine-infusion-playlist (data repo)` and still drops
+prior-session tracks. Keep `~/.local/share/ketamine-playlist` until a follow-up removes the
+legacy paths.
