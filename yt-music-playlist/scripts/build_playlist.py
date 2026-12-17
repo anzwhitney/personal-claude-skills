@@ -33,7 +33,8 @@ Plan file format (JSON):
   ],
   "vocal_ok": ["Artist - Title"]
 }
-A track entry is an "Artist - Title" string, or an object:
+A track entry is an "Artist - Title" string, a bare videoId string (an
+exact track, looked up rather than searched), or an object:
   {"query": "Artist - Title", "videoId": "DUsUQCrXYYY"}   pin an exact track
   {"query": "Artist - Title", "album": "...", "duration": "4:39"}   search hints
 Every resolved track is checked against its query (artist and title, accents
@@ -582,7 +583,9 @@ def build_timeline(
             track = resolve_entry(client, entry)
             if track is None:
                 pinned = f" (pinned videoId {entry['videoId']})" if entry["videoId"] else ""
-                issues.append(f"[{name}] NOT FOUND{pinned}: {entry_label(entry)!r}")
+                hint = (f'; if this is a query, write it as {{"query": {json.dumps(raw_entry)}}}'
+                        if isinstance(raw_entry, str) and entry["videoId"] else "")
+                issues.append(f"[{name}] NOT FOUND{pinned}: {entry_label(entry)!r}{hint}")
                 continue
             track["plan_ref"] = (phase_index, index)
             _add_match_issues(name, entry, track, issues)

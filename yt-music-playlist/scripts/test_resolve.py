@@ -13,8 +13,9 @@ def song(vid, artist, title, album, secs):
 
 
 class FakeClient:
-    def __init__(self, songs=(), videos=(), albums=None, artist="Max Cooper"):
+    def __init__(self, songs=(), videos=(), albums=None, artist="Max Cooper", uploads=None):
         self.songs, self.videos, self.albums, self.artist = list(songs), list(videos), albums or {}, artist
+        self.uploads = uploads  # get_song() videoDetails, for ids without a watch playlist
         self.calls = []
 
     def search(self, query, filter=None, limit=20):
@@ -31,10 +32,16 @@ class FakeClient:
         return {"title": title, "tracks": tracks}
 
     def get_watch_playlist(self, videoId, limit=1):
+        self.calls.append("watch")
         for t in self.songs + self.videos:
             if t["videoId"] == videoId:
                 return {"tracks": [{**t, "length": "7:09", "videoType": "MUSIC_VIDEO_TYPE_ATV"}]}
         return {"tracks": []}
+
+    def get_song(self, videoId):
+        self.calls.append("song")
+        song = (self.uploads or {}).get(videoId)
+        return {"videoDetails": song} if song else {"playabilityStatus": {"status": "ERROR"}}
 
 
 class Resolve(unittest.TestCase):
@@ -96,7 +103,25 @@ class Resolve(unittest.TestCase):
         self.assertEqual(t["match"]["status"], "pinned")
         self.assertTrue(t["match"]["notes"][0].startswith("pinned despite"))
         self.assertEqual(t["duration_seconds"], 429)
-        self.assertEqual(client.calls, [])
+        self.assertEqual(client.calls, ["watch"])
+
+    def test_bare_video_id_entry_is_looked_up_not_searched(self):
+        client = FakeClient(songs=[song("DUsUQCrXYYY", "Max Cooper", "Four Tones Reflected", "Feeling Is Structure", 429)])
+        self.assertEqual(ytm.normalize_entry("DUsUQCrXYYY"),
+                         {"query": None, "videoId": "DUsUQCrXYYY", "album": None, "duration": None})
+        t = ytm.resolve_entry(client, "DUsUQCrXYYY")
+        self.assertEqual((t["videoId"], t["title"], t["match"]["status"]),
+                         ("DUsUQCrXYYY", "Four Tones Reflected", "pinned"))
+        self.assertEqual(client.calls, ["watch"])
+
+    def test_video_id_falls_back_to_get_song(self):
+        client = FakeClient(uploads={"ZGnWdL09Buk": {
+            "videoId": "ZGnWdL09Buk", "title": "Forest Walk", "author": "Nature Sounds - Topic",
+            "lengthSeconds": "512"}})
+        t = ytm.resolve_entry(client, "ZGnWdL09Buk")
+        self.assertEqual((t["artist"], t["title"], t["duration_seconds"]), ("Nature Sounds", "Forest Walk", 512))
+        self.assertEqual(client.calls, ["watch", "song"])
+        self.assertIsNone(ytm.resolve_entry(client, "Thunderbird"))  # 11 chars: read as an id
 
     def test_entry_validation(self):
         self.assertEqual(ytm.normalize_entry("A - B")["query"], "A - B")
