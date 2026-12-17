@@ -231,5 +231,55 @@ class FeedbackCases(unittest.TestCase):
         self.assertEqual(self.status("Max Cooper Origins Live", live), "ok")
 
 
+class LiveCaptured(unittest.TestCase):
+    """Real search/catalog results captured live on 2026-12-17 for the
+    feedback's queries (titles, artists and albums exactly as returned)."""
+
+    pulse = c("BRLxaKHKB_I", ["Max Cooper"], "Pulse At The Centre Of Being",
+              "Exotic Contents / Pulse at the Centre of Being", 254)
+    autumn = c("4jUPX-3My8U", ["Max Richter"], "Richter: Autumn 1 (2022)",
+               "The New Four Seasons - Vivaldi Recomposed", 326)
+    dubeau = c("h_C7rn3OV_U", ["Angèle Dubeau"], "Autumn Music 2 (From “Songs From Before”)",
+               "Portrait: Max Richter", 221, "catalog")
+    brk = c("zW-Xjh5_asY", ["Algal Bloom"], "III. Break", "Interval Music : 3 Short Forms for Piano", 215)
+    gas = c("bWw6hMgRILQ", ["GAS"], "Pop 1", "Pop", 312, "catalog")
+    piano4 = c("BAtsCOMOuI4", ["Rainfall Keys"], "Thunderstorm Piano IV", "Thunderstorm Piano", 189, "catalog")
+    piano2 = c("6xbc4vvc9e0", ["Rainfall Keys"], "Thunderstorm Piano II", "Thunderstorm Piano", 212, "catalog")
+    bliss = c("885Aucjd-FE", ["Tibetan Eclipse"], "Thunder Bliss",
+              "Himalayan Thunderstorms and the Silent Wisdom of Wind Chimes", 272, "catalog")
+    noise = c("zZQNeKqhHLQ", ["Tibetan Eclipse"], "Thunder Noise",
+              "Storms of Enlightenment: Buddha’s Presence in Tibetan Thunder", 329, "catalog")
+    deep = c("MtGd1AYagWE", ["Tibetan Eclipse"], "Deep Thunder",
+             "Wind Chimes Sing to the Sky: Mystical Storms in Tibet", 190)
+
+    def status(self, query, cand):
+        return match_track(query, cand)["status"]
+
+    def test_feedback_queries_now_match(self):
+        for query, cand in [
+            ("Max Cooper - Pulse At The Centre Of Being", self.pulse),
+            ("Max Richter - Richter: Autumn 1 (2022)", self.autumn),
+            ("Max Richter - Autumn 1", self.autumn),
+            ("Angèle Dubeau - Autumn Music 2", self.dubeau),
+            ("Algal Bloom III. Break", self.brk),
+            ("Algal Bloom - III. Break", self.brk),
+            ("Algal Bloom Break Interval Music", self.brk),
+            ("Gas - Pop 1", self.gas),
+            ("GAS - Pop 1 (Remastered)", self.gas),
+            ("Rainfall Keys - Thunderstorm Piano IV", self.piano4),
+            ("Rainfall Keys - Thunderstorm Piano II", self.piano2),
+            ("Tibetan Eclipse - Thunder Bliss", self.bliss),
+        ]:
+            with self.subTest(query=query):
+                self.assertEqual(self.status(query, cand), "ok")
+        self.assertEqual(self.status("Wolfgang Voigt Gas Pop 1", self.gas), "close")
+
+    def test_neighbours_are_mismatches(self):
+        self.assertEqual(self.status("Rainfall Keys - Thunderstorm Piano IV", self.piano2), "mismatch")
+        self.assertEqual(self.status("Rainfall Keys - Thunderstorm Piano II", self.piano4), "mismatch")
+        self.assertEqual(self.status("Tibetan Eclipse - Thunder Bliss", self.noise), "mismatch")
+        self.assertEqual(self.status("Tibetan Eclipse Thunder Bliss", self.deep), "mismatch")
+
+
 if __name__ == "__main__":
     unittest.main()
