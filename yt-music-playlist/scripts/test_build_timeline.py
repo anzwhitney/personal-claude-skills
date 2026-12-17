@@ -131,6 +131,13 @@ class DryRunPinningTest(unittest.TestCase):
         self.dry_run()
         self.assertEqual(self.plan_path.read_bytes(), before)
 
+    def test_pinned_track_whose_query_changed_is_flagged_not_blocked(self):
+        _, issues = timeline([{"query": "Max Cooper - Let There Be", "videoId": "DUsUQCrXYYY"}])
+        flagged = [i for i in issues if "PINNED TRACK DOESN'T MATCH ITS QUERY" in i]
+        self.assertEqual(len(flagged), 1, issues)
+        self.assertIn("'Four Tones Reflected' != 'Let There Be'", flagged[0])
+        self.assertEqual(build_playlist.blocking_issues(issues), [])
+
     def test_dump_plan_keeps_one_entry_per_line(self):
         self.dry_run(["Max Cooper - Hope", {"query": "Max Cooper - Four Tones Reflected", "album": "Feeling Is Structure"}])
         lines = self.plan_path.read_text().splitlines()

@@ -585,7 +585,8 @@ def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
     """Resolve one plan entry to a track dict with a "match" verdict.
 
     match["status"]: "ok" | "close" | "mismatch" | "pinned" (an explicit
-    videoId -- trusted, but any disagreement with the query is noted).
+    videoId -- trusted, but any disagreement with the query is noted, and
+    match["query_status"] holds the query check's own status).
     match["notes"] can include an ambiguity warning when equally good
     versions of different lengths exist. None if nothing was found at all.
     """
@@ -599,7 +600,8 @@ def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
         notes = []
         if verdict and verdict["status"] != "ok":
             notes = [f"pinned despite: {p}" for p in verdict["problems"]] + verdict["notes"]
-        track["match"] = {"status": "pinned", "score": None, "problems": [], "notes": notes}
+        track["match"] = {"status": "pinned", "score": None, "problems": [], "notes": notes,
+                          "query_status": verdict["status"] if verdict else None}
         return track
 
     ranked = resolve_candidates(client, e["query"], limit=0, album=e["album"], duration=e["duration"])
