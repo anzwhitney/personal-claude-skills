@@ -1,15 +1,15 @@
 {
-  "theme": "dark",
-  "model": "opusplan",
-  "effortLevel": "medium",
+  "env": {
+    "EDITOR": "vim",
+    "VISUAL": "vim"
+  },
+  "model": "opus",
   "statusLine": {
     "type": "command",
     "command": "bash \"$HOME/.claude/statusline-command.sh\""
   },
-  "autoCompactEnabled": true,
+  "effortLevel": "medium",
   "autoCompactWindow": 300000,
-  "env": {
-    "EDITOR": "vim",
-    "VISUAL": "vim"
-  }
+  "theme": "dark",
+  "autoCompactEnabled": true
 }
