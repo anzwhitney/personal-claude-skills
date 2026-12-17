@@ -139,7 +139,8 @@ So `ytm.resolve_entry()` (used by every script) never trusts rank:
    - A result title's movement number ("III. Break") or composer prefix naming its artist
      ("Richter: Autumn 1" by Max Richter) is optional in the query.
 2. **Escalate until one verifiably matches:** the ~20 `songs` results, then the artist's whole
-   catalog (album and single tracklists), then `videos` results. The catalog crawl is a few
+   catalog (album and single tracklists), then `videos` results. For a query without " - ",
+   "the artist" is any `songs` result's artist whose name the query contains. The catalog crawl is a few
    seconds the first time for a big catalog. Release lists are cached for a week and
    tracklists indefinitely in `~/.local/share/yt-music-playlist/catalog-cache.json`. Delete
    that file to force a refresh.
