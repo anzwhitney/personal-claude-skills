@@ -22,3 +22,9 @@
 - Feedback on a skill in this repo (it misled you, lacked something, or a script
   misbehaved) goes in `usage-feedback/<skill-name>.md`, committed straight to `main`.
   Don't send it to a coordinator session or a `~/.claude/skill-feedback/` file.
+
+# Personal data
+- This repo is public. Personal playlist data (exclude lists, plans, voice
+  verdicts, audio caches) lives in the private `personal-playlist-data` repo,
+  is committed straight to its default branch (`datarepo.sh save`), and must
+  never be committed here.

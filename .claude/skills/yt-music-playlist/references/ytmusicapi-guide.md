@@ -42,7 +42,9 @@ No-reuse tracking is opt-in and per-consumer when used; see `exclude-lists.md`.
 | Variable | Default | What it does |
 |---|---|---|
 | `YTM_STATE_DIR` | `~/.local/share/yt-music-playlist` | Disposable per-machine state: auth files, `catalog-cache.json`, audio `models/` and `audio-tmp/`. |
-| `YTM_DATA_DIR` | `$YTM_STATE_DIR` | Durable data: `lyrics-cache.json`, `audio-features.json`, `audio-embeddings.json`, `voice-verdicts.json`. |
+| `YTM_DATA_DIR` | `<data root>/yt-music-playlist`, else `$YTM_STATE_DIR` | Durable data: `lyrics-cache.json`, `audio-features.json`, `audio-embeddings.json`, `voice-verdicts.json`. |
+| `YTM_DATA_ROOT` | discovered | The private data repo's root (`data-repo.md`). |
+| `YTM_DATA_REPO_NAME` | `personal-playlist-data` | The data repo directory name discovery looks for. |
 | `YTM_PY` | `~/.local/share/yt-music-playlist/venv/bin/python3` | The python consuming skills run scripts with. |
 | `YTM_READ_AUTH` | unset | `browser` makes reads use the browser auth file too. A temporary debugging hatch; normally unneeded. |
 | `YTM_GOOGLE_OAUTH_JSON` | unset | Data API credentials as JSON (cloud); else `$YTM_STATE_DIR/google-oauth.json`. |
