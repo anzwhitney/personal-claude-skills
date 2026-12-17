@@ -12,7 +12,9 @@ Two directories, both overridable by environment variable:
   and sharing between machines -- the lyrics cache and the audio feature,
   embedding and voice-verdict caches.
 
-Exclude lists (which playlists/tracks not to reuse) are
+Reads (search, lookups, lyrics, playlists) go through an unauthenticated
+ytmusicapi client: get_reader(). Only playlist writes need credentials:
+get_writer(). Exclude lists (which playlists/tracks not to reuse) are
 protocol-specific, so callers pass in their own `exclude_dir` rather than
 this module hard-coding one.
 """
@@ -51,15 +53,61 @@ def ensure_data_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def get_client():
-    """Return an authenticated YTMusic client, or raise a clear error."""
+def get_reader():
+    """An unauthenticated YTMusic client for every read: search, artist and
+    album lookups, watch playlists, lyrics, get_song and get_playlist (public
+    and unlisted ids). Constructing it makes no network call.
+
+    YTM_READ_AUTH=browser reads with the browser-cookie auth file instead, a
+    temporary escape hatch for debugging a read that behaves differently
+    logged in."""
     from ytmusicapi import YTMusic
 
+    if os.environ.get("YTM_READ_AUTH") == "browser" and AUTH_FILE.exists():
+        return YTMusic(str(AUTH_FILE))
+    return YTMusic()
+
+
+# Back-compat alias: every read is unauthenticated now.
+get_client = get_reader
+
+
+class BrowserWriter:
+    """Playlist writes through ytmusicapi with browser-cookie auth.
+
+    Exposes only what the engine writes with, plus the authenticated
+    playlist read that live edits need (setVideoId, the per-item handle for
+    removing a track, is None in unauthenticated reads)."""
+
+    def __init__(self, auth_file: Path | str) -> None:
+        from ytmusicapi import YTMusic
+
+        self.yt = YTMusic(str(auth_file))
+
+    def get_library_playlists(self, limit=None):
+        return self.yt.get_library_playlists(limit=limit)
+
+    def get_playlist(self, playlist_id: str, limit=None):
+        return self.yt.get_playlist(playlist_id, limit=limit)
+
+    def create_playlist(self, title: str, description: str, privacy_status: str = "UNLISTED"):
+        return self.yt.create_playlist(title=title, description=description, privacy_status=privacy_status)
+
+    def add_playlist_items(self, playlist_id: str, videoIds: list[str], duplicates: bool = True):
+        return self.yt.add_playlist_items(playlist_id, videoIds=videoIds, duplicates=duplicates)
+
+    def remove_playlist_items(self, playlist_id: str, videos: list[dict[str, str]]):
+        return self.yt.remove_playlist_items(playlist_id, videos)
+
+
+def get_writer():
+    """The client for playlist writes (create, add, remove) and listing the
+    account's own playlists. Raises a clear error if no credentials exist."""
     if not AUTH_FILE.exists():
         raise FileNotFoundError(
-            f"No auth file at {AUTH_FILE}. Run scripts/setup_auth.py first."
+            f"No auth file at {AUTH_FILE}. Playlist writes need credentials: run scripts/setup_auth.py first."
         )
-    return YTMusic(str(AUTH_FILE))
+    return BrowserWriter(AUTH_FILE)
 
 
 

@@ -53,7 +53,7 @@ from audio import (
     summary_columns,
     transition,
 )
-from ytm import VIDEO_ID_RE, entry_label, get_client, parse_args_with_video_ids, resolve_entry
+from ytm import VIDEO_ID_RE, entry_label, get_reader, parse_args_with_video_ids, resolve_entry
 
 
 def resolve_items(client, entries: list) -> list[dict]:
@@ -125,7 +125,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    client = get_client()
+    client = get_reader()
     items = resolve_items(client, args.tracks)
     if args.plan:
         items += plan_items(client, args.plan)
