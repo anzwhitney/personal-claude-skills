@@ -222,28 +222,33 @@ def _find(words: list[str], seq: list[str], taken: set[int] = frozenset()) -> li
             if n and words[i:i + n] == seq and not taken.intersection(range(i, i + n))]
 
 
-def dashless_match(query: str, title: str, artists: list[str], album: str | None) -> tuple[str, str] | None:
+def dashless_match(query: str, title: str, artists: list[str], album: str | None) -> tuple[str, str, bool] | None:
     """Match a query written without " - ", e.g. "Max Cooper The Missing
     Piece" or "Max Cooper Penrose Tiling Unspoken Words": the result's title
     and one of its artists must each occur in the query as whole words.
 
-    Returns (artist_kind, title_kind) or None if the query doesn't contain
-    both. title_kind is "exact" when every remaining word is accounted for
-    by the result's artists, album or version tags, else "close" (e.g.
-    "Wolfgang Voigt Gas Pop 1" for Gas's "Pop 1": "wolfgang voigt" is
-    unexplained)."""
+    Returns (artist_kind, title_kind, adjacent) or None if the query doesn't
+    contain both. title_kind is "exact" when every remaining word is
+    accounted for by the result's artists, album or version tags, else
+    "close" (e.g. "Wolfgang Voigt Gas Pop 1" for Gas's "Pop 1": "wolfgang
+    voigt" is unexplained). adjacent: the artist and title sit next to each
+    other in the query, as written ("Max Cooper Penrose Tiling Unspoken
+    Words" reads as artist, title, album -- so Penrose Tiling, not the
+    track "Unspoken Words", is the one asked for)."""
     words = fold(query).split()
     known = {w for a in artists for w in _artist_norm(a).split()} | set(fold(album).split())
     known |= {w for tag in parse_title(title)[1] for w in tag.split()}
-    found: list[tuple[str, str]] = []
+    found: list[tuple[str, str, bool]] = []
     for core in candidate_cores(title, artists):
         for t_span in _find(words, core.split()):
             for i, artist in enumerate(artists):
                 for part in dict.fromkeys([_artist_norm(artist), *_artist_parts(artist)]):
                     for a_span in _find(words, part.split(), set(t_span)):
                         rest = {w for j, w in enumerate(words) if j not in t_span and j not in a_span}
-                        found.append(("primary" if i == 0 else "credited", "exact" if rest <= known else "close"))
-    return max(found, key=lambda f: (f[1] == "exact", f[0] == "primary"), default=None)
+                        adjacent = a_span.stop == t_span.start or t_span.stop == a_span.start
+                        found.append(("primary" if i == 0 else "credited", "exact" if rest <= known else "close",
+                                      adjacent))
+    return max(found, key=lambda f: (f[1] == "exact", f[0] == "primary", f[2]), default=None)
 
 
 def parse_duration(value: Any) -> int | None:
@@ -283,7 +288,9 @@ def match_track(query: str | None, candidate: dict[str, Any], album_hint: str | 
 
     dashless = dashless_match(query, title, artists, album) if q_artist is None else None
     if dashless:
-        a_kind, t_kind = dashless
+        a_kind, t_kind, adjacent = dashless
+        if adjacent:
+            score += 0.5
         if a_kind == "credited":
             notes.append(f"query names a credited artist, but the primary artist is {artists[0]!r}")
         if t_kind == "close":

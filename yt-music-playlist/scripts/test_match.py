@@ -251,6 +251,10 @@ class LiveCaptured(unittest.TestCase):
               "Storms of Enlightenment: Buddha’s Presence in Tibetan Thunder", 329, "catalog")
     deep = c("MtGd1AYagWE", ["Tibetan Eclipse"], "Deep Thunder",
              "Wind Chimes Sing to the Sky: Mystical Storms in Tibet", 190)
+    penrose = c("rhXoLfASom0", ["Max Cooper"], "Penrose Tiling", "Yearning for the Infinite", 303)
+    unspoken = c("UEAeOcRNJ4c", ["Max Cooper"], "Unspoken Words", "Unspoken Words", 250)
+    penrose_rmx = c("4M0GWvbN8fk", ["Max Cooper"], "Penrose Tiling (Max Cooper Remix)",
+                    "Yearning for the Infinite Remixed", 278)
 
     def status(self, query, cand):
         return match_track(query, cand)["status"]
@@ -279,6 +283,17 @@ class LiveCaptured(unittest.TestCase):
         self.assertEqual(self.status("Rainfall Keys - Thunderstorm Piano II", self.piano4), "mismatch")
         self.assertEqual(self.status("Tibetan Eclipse - Thunder Bliss", self.noise), "mismatch")
         self.assertEqual(self.status("Tibetan Eclipse Thunder Bliss", self.deep), "mismatch")
+
+    def test_dashless_query_naming_two_titles_prefers_the_one_after_the_artist(self):
+        # "Unspoken Words" is both the album words the session added and
+        # another Max Cooper track; both explain the query equally well
+        # except that Penrose Tiling directly follows the artist.
+        cands = [self.unspoken, self.penrose_rmx, self.penrose]
+        for order in (cands, cands[::-1]):
+            ranked = rank_candidates("Max Cooper Penrose Tiling Unspoken Words", [dict(x) for x in order])
+            self.assertEqual(ranked[0]["videoId"], "rhXoLfASom0")
+            self.assertEqual(ranked[0]["match"]["status"], "close")
+            self.assertIsNone(ambiguity_note(ranked))
 
 
 if __name__ == "__main__":
