@@ -110,7 +110,7 @@ class DryRunPinningTest(unittest.TestCase):
             "Max Cooper - Four Tones Reflectd",  # close: left for a person to check
             "Zoe Keating - Lost",                # mismatch
         ])
-        self.assertIn("Pinned 1 verified track(s)", out)
+        self.assertIn("Pinned 1 track(s)", out)
         self.assertIn("1 approximate match(es) left unpinned", out)
 
     def test_no_pin_leaves_plan_byte_identical(self):
