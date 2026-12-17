@@ -14,16 +14,20 @@ Two consumers use it:
 **Install:**
 
 ```bash
-~/.local/share/yt-music-playlist/venv/bin/pip install -r requirements-audio.txt
+uv pip install --python ~/.local/share/yt-music-playlist/venv/bin/python -r requirements-audio.txt
+# or, in a venv that has pip:  ~/.local/share/yt-music-playlist/venv/bin/pip install -r requirements-audio.txt
 ```
+
+The venv must be Python 3.13 or older (see `ytmusicapi-guide.md` "Install").
 
 - `essentia-tensorflow` is pinned to `2.1b6.dev1389`. It's the last release with cp39-cp313
   wheels for both macOS arm64 and linux x86_64; newer builds are cp314-only.
 - The `deno` extra of `yt-dlp` provides the JS runtime YouTube extraction now needs.
 - If downloads start failing (YouTube changes often), first run
-  `pip install -U "yt-dlp[default,deno]"`.
+  `uv pip install --python <venv python> -U "yt-dlp[default,deno]"` (or the venv's `pip install -U ...`).
 - Models (~27MB) download and checksum themselves on first use into
-  `~/.local/share/yt-music-playlist/models/`.
+  `~/.local/share/yt-music-playlist/models/`, verifying TLS against `certifi`'s CA bundle
+  (python.org builds have none of their own) unless `SSL_CERT_FILE`/`SSL_CERT_DIR` is set.
 - Without these packages installed, **cached tracks still work**: their features, the
   timeline columns and every `audio_policy` check. Only uncached tracks are left unanalyzed.
   `build_playlist.py` adds one "audio analysis unavailable" note giving the count.
