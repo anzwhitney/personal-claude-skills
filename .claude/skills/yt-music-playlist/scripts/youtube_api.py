@@ -99,10 +99,22 @@ def authorized_user_info(credentials) -> dict[str, str]:
     return out
 
 
+def _require_google_auth():
+    try:
+        import google.auth.transport.requests  # noqa: F401
+        import google.oauth2.credentials  # noqa: F401
+    except ImportError:
+        raise CredentialsError(
+            "google-auth isn't installed in this venv: install the skill's requirements.txt again "
+            "(uv pip install --python <venv python> -r requirements.txt)") from None
+
+
 def load_credentials(env: Mapping[str, str] = os.environ, path: Path | None = None):
+    info = load_credentials_info(env, path)
+    _require_google_auth()
     from google.oauth2.credentials import Credentials
 
-    return Credentials.from_authorized_user_info(load_credentials_info(env, path), scopes=SCOPES)
+    return Credentials.from_authorized_user_info(info, scopes=SCOPES)
 
 
 def estimate_units(ops: Iterable[dict[str, Any]], lists: int = 0) -> int:
@@ -122,15 +134,20 @@ class DataApiWriter:
     is the Data API's playlistItem id, the handle for deleting or moving one
     occurrence of a track."""
 
+    # Writes are billed per call, so the engine syncs by diff and verifies.
+    diff_sync = True
+    counts_units = True
+
     def __init__(self, session) -> None:
         self.session = session
         self.units_used = 0
 
     @classmethod
     def from_credentials(cls, credentials=None) -> "DataApiWriter":
+        credentials = credentials or load_credentials()
         from google.auth.transport.requests import AuthorizedSession
 
-        return cls(AuthorizedSession(credentials or load_credentials()))
+        return cls(AuthorizedSession(credentials))
 
     # --- plumbing ---
 
@@ -220,7 +237,8 @@ class DataApiWriter:
                 time.sleep(2 * attempt)
         raise AssertionError("unreachable")
 
-    def delete(self, item_id: str) -> None:
+    def delete(self, item: dict[str, Any] | str) -> None:
+        item_id = item["item_id"] if isinstance(item, dict) else item
         self._call("DELETE", "playlistItems", "delete", params={"id": item_id})
 
     def move(self, item: dict[str, Any], position: int) -> dict[str, Any]:
@@ -228,6 +246,17 @@ class DataApiWriter:
             "playlistId": item["playlistId"], "position": position,
             "resourceId": {"kind": "youtube#video", "videoId": item["videoId"]}}}
         return _item(self._call("PUT", "playlistItems", "update", params={"part": "snippet"}, body=body))
+
+
+    def add_all(self, playlist_id: str, video_ids: list[str]) -> None:
+        """Append tracks in order: one insert each, sequentially (concurrent
+        inserts are reported to land out of order)."""
+        for video_id in video_ids:
+            self.insert(playlist_id, video_id)
+
+    def delete_all(self, playlist_id: str, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            self.delete(item)
 
 
 def _item(raw: dict[str, Any]) -> dict[str, Any]:
