@@ -38,6 +38,7 @@ import json
 import math
 import os
 import shutil
+import ssl
 import tempfile
 import time
 import urllib.request
@@ -230,9 +231,25 @@ def _sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _download_context() -> ssl.SSLContext | None:
+    """SSL context for model downloads. python.org Python builds ship without
+    a CA bundle (urlopen then fails certificate verification), so verify
+    against certifi's bundle when it's installed. If SSL_CERT_FILE or
+    SSL_CERT_DIR is set, the user chose their CAs (e.g. a corporate proxy):
+    return None so urlopen's default context honours them."""
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        return None
+    try:
+        import certifi
+    except ImportError:
+        return None
+    return ssl.create_default_context(cafile=certifi.where())
+
+
 def ensure_models() -> None:
     """Download any missing model files and verify their checksums."""
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    context = _download_context()
     for name, (subdir, digest) in MODELS.items():
         dest = MODELS_DIR / name
         if dest.exists() and _sha256(dest) == digest:
@@ -240,7 +257,7 @@ def ensure_models() -> None:
         url = f"{MODEL_BASE_URL}/{subdir}/{name}"
         print(f"  downloading model {name} ...")
         tmp = dest.with_suffix(".part")
-        with urllib.request.urlopen(url, timeout=120) as resp, tmp.open("wb") as out:
+        with urllib.request.urlopen(url, timeout=120, context=context) as resp, tmp.open("wb") as out:
             shutil.copyfileobj(resp, out)
         if _sha256(tmp) != digest:
             tmp.unlink()
