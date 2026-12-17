@@ -29,12 +29,12 @@ link "$REPO_DIR/claude-config/CLAUDE.md"             "$CLAUDE_DIR/CLAUDE.md"
 link "$REPO_DIR/claude-config/settings.json"         "$CLAUDE_DIR/settings.json"
 link "$REPO_DIR/claude-config/statusline-command.sh" "$CLAUDE_DIR/statusline-command.sh"
 
-# Skills live as individual top-level directories in this repo (see README.md),
-# each containing a SKILL.md. Symlink each one into ~/.claude/skills/.
+# Skills live under .claude/skills/ in this repo (see README.md), each a
+# directory containing a SKILL.md, so a clone (e.g. a cloud session) loads them
+# as project skills. Symlink each one into ~/.claude/skills/ for every project.
 mkdir -p "$CLAUDE_DIR/skills"
-for skill_dir in "$REPO_DIR"/*/; do
+for skill_dir in "$REPO_DIR"/.claude/skills/*/; do
   skill_name="$(basename "$skill_dir")"
-  [ "$skill_name" = "claude-config" ] && continue
   [ -f "$skill_dir/SKILL.md" ] || continue
   link "${skill_dir%/}" "$CLAUDE_DIR/skills/$skill_name"
 done
