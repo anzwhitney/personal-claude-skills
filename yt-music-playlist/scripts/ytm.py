@@ -38,6 +38,44 @@ def get_client():
     return YTMusic(str(AUTH_FILE))
 
 
+
+# --- Command lines that take videoIds ---
+# A videoId can start with "-" (e.g. -X4JPBx0Ez0), which argparse reads as an
+# unknown option. parse_args_with_video_ids() shields such tokens so they
+# work anywhere a track is expected: positionally, after an nargs option, or
+# as an option's value.
+_DASH_VIDEO_ID_RE = re.compile(r"^-[A-Za-z0-9_-]{10}$")
+_SHIELD = "\x00"
+
+
+def parse_args_with_video_ids(parser, argv: list[str] | None = None):
+    """parser.parse_args(argv), accepting "-"-leading videoIds as values."""
+    import sys
+
+    argv = list(sys.argv[1:] if argv is None else argv)
+    options = parser._option_string_actions
+    shielded = []
+    for i, arg in enumerate(argv):
+        if arg == "--":
+            shielded += argv[i:]
+            break
+        if (_DASH_VIDEO_ID_RE.match(arg) and arg not in options
+                and arg[:2] not in options):  # not a short option with attached value
+            arg = _SHIELD + arg
+        shielded.append(arg)
+    args = parser.parse_args(shielded)
+
+    def unshield(value):
+        if isinstance(value, str) and value.startswith(_SHIELD):
+            return value[len(_SHIELD):]
+        if isinstance(value, list):
+            return [unshield(v) for v in value]
+        return value
+
+    for name, value in vars(args).items():
+        setattr(args, name, unshield(value))
+    return args
+
 # --- Track identity across videoIds ---
 # The same recording can appear under several videoIds (an album track and
 # its single, a re-upload), so "already used" can't rely on videoId alone.
