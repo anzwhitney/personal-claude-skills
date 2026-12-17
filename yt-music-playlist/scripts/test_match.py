@@ -136,5 +136,19 @@ class Ranking(unittest.TestCase):
         self.assertEqual(m["status"], "ok")
 
 
+
+class FeedbackCases(unittest.TestCase):
+    """Query/result pairs from sessions' usage feedback (2026-12-03, 2026-12-15)."""
+
+    def status(self, query, cand):
+        return match_track(query, cand)["status"]
+
+    def test_hour_long_upload_is_a_variant(self):
+        flame = c("f", ["Fireplace Studio"], "Crackling Flame Sound (1 Hour)", dur=3600)
+        self.assertEqual(self.status("Crackling Flame Sound", flame), "mismatch")
+        self.assertEqual(self.status("Crackling Flame Sound (1 Hour)", flame), "ok")
+        self.assertEqual(parse_title("Rain - 10 Hours Loop")[1], {"10 hour", "loop"})
+
+
 if __name__ == "__main__":
     unittest.main()

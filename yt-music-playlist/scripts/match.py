@@ -41,8 +41,10 @@ VERSION_TAGS = (
     "live", "remix", "mix", "edit", "version", "acoustic", "instrumental", "reprise",
     "demo", "rework", "reworked", "extended", "radio", "session", "sessions", "cover",
     "piano", "orchestral", "rmx", "dub", "vip", "unplugged", "interlude", "a cappella",
-    "acapella", "slowed", "sped up", "reimagined",
+    "acapella", "slowed", "sped up", "reimagined", "loop", "looped",
 )
+# "(1 Hour)", "- 10 Hours", "(2 hrs)": a looped long-form upload, not the track.
+_HOURS = re.compile(r"\b(\d+)\s*(?:hour|hours|hr|hrs)\b")
 # Words that, leading a " - suffix", mark it as not changing the recording.
 NEUTRAL_SUFFIX_WORDS = (
     "remaster", "remastered", "feat", "ft", "featuring", "with", "official", "audio",
@@ -67,6 +69,7 @@ def fold(text: str | None) -> str:
 def _tags_in(fragment: str) -> set[str]:
     f = f" {fold(fragment)} "
     tags = {t for t in VERSION_TAGS if f" {t} " in f}
+    tags |= {f"{n} hour" for n in _HOURS.findall(f)}
     # "original mix" / "album version" / "single version" denote the plain recording.
     if "original mix" in f or "album version" in f or "single version" in f or "original version" in f:
         tags -= {"mix", "version"}
