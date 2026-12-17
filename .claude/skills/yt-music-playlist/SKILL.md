@@ -53,13 +53,16 @@ invokes this skill's `build_playlist.py` with it.
 
 ## Workflow
 
-1. **Preflight.** Ensure the venv exists (Python ≤3.13) and `requirements.txt` is installed.
-   Searching, auditioning and dry-runs need **no login**. Creating or editing a playlist goes
+1. **Preflight.** Run `bash scripts/cloud/preflight.sh` first. It builds the venv if needed
+   (Python 3.10-3.13; can take minutes, so say so), pulls the data repo, and prints a status
+   line per item (`references/cloud.md` explains each). In a cloud session
+   (`CLAUDE_CODE_REMOTE=true`) never attempt interactive auth: on credentials MISSING or
+   INVALID, or a host BLOCKED, stop before writing and point the user to `references/cloud.md`;
+   with `data root MISSING-IN-CLOUD`, curate and dry-run only. Searching, auditioning and dry-runs need **no login**. Creating or editing a playlist goes
    through the YouTube Data API: before the first live write of a session, run
    `scripts/setup_auth.py --verify-google` (2 quota units). If it reports no credentials, the
    user runs the one-time setup in `references/ytmusicapi-guide.md`, "Google OAuth for
    playlist writes" (it needs a browser: `setup_auth.py --google CLIENT_SECRET.json`).
-   Run `scripts/datarepo.sh pull` to get the latest data repo.
 
    **Save to the data repo** with `scripts/datarepo.sh save "<what changed>"` after each live
    create or sync, `--finalize`, exclude-list edits, `--mark-voice`, and analysis runs that grew
@@ -186,5 +189,6 @@ References (read only the one the task needs):
 - `references/protocol-config.md`: the `--protocol` config schema.
 - `references/exclude-lists.md`: no-reuse tracking with `--exclude-dir`.
 - `references/data-repo.md`: the private data repo: layout, discovery, saving, setup.
+- `references/cloud.md`: cloud sessions: preflight lines, environment setup, troubleshooting.
 - `references/vocal-detection.md`: how the lyrics and title checks work, and their limits.
 - `references/audio-analysis.md`: audio features, install, cost and the `audio_policy` keys.
