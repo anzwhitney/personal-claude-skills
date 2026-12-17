@@ -72,7 +72,8 @@ yt = YTMusic("~/.local/share/yt-music-playlist/browser.json")
   has `videoId`, `title`, `artists`, `duration_seconds`). The resolver's catalog fallback.
 - `get_watch_playlist(videoId=..., limit=1)` -> `tracks[0]` has the video's `title`,
   `artists`, `album`, `length` and `videoType` (`MUSIC_VIDEO_TYPE_ATV` = a song). Used to
-  look up a pinned videoId.
+  look up a pinned videoId; `get_song(videoId)["videoDetails"]` (`title`, `author`,
+  `lengthSeconds`, no album) is the fallback when that comes back without the id.
 - `create_playlist(title, description, privacy_status="UNLISTED", video_ids=None)` -> returns
   the new `playlistId`. `privacy_status` is one of `PUBLIC` / `PRIVATE` / `UNLISTED`.
 - `add_playlist_items(playlistId, videoIds, duplicates=True)` -> adds items in the given list
@@ -84,9 +85,12 @@ yt = YTMusic("~/.local/share/yt-music-playlist/browser.json")
 - `remove_playlist_items(playlistId, videos)` -> each item needs **both** `videoId` and
   `setVideoId`. `setVideoId` is only available from `get_playlist()` (search results don't have
   it) — fetch the live playlist first if you need to remove specific items.
-- **No reorder primitive.** There is no API call to move an item to a specific position.
-  `--sync`'s approach (remove everything, then re-add in the desired order) is the reliable way
-  to get an exact track order, at the cost of transiently emptying the playlist mid-operation.
+- **Reordering.** `edit_playlist(playlistId, moveItem=(setVideoId, before_setVideoId))` moves
+  one item (confirmed live, 2026-12-15), but the scripts don't use it. `--sync`'s approach
+  (remove everything, then re-add in plan order) gets an exact order and runs every plan check,
+  at the cost of transiently emptying the playlist mid-operation. Don't hand-edit a playlist
+  through these calls: put known videoIds in the plan and `--sync` instead, so the phase,
+  diversity, lyrics and boundary checks still run.
 - `get_playlist(playlistId, limit=None)` -> dict including a `tracks` list (each with
   `videoId`, `setVideoId`, `title`, `artists`, `duration_seconds`); used both to fetch the live
   contents of excluded playlists and, via `--show`/`--sync`, to edit a live playlist.
@@ -155,21 +159,28 @@ Plan entries can pin or steer resolution (plain strings still work):
 ```json
 "tracks": [
   "Max Cooper - Hope",
+  "ZGnWdL09Buk",
   {"query": "Max Cooper - Four Tones Reflected", "videoId": "DUsUQCrXYYY"},
   {"query": "Max Cooper - Pulse At The Centre Of Being", "album": "Unspoken Words"},
   {"query": "Penguin Cafe Orchestra - Southern Jukebox Music", "duration": "4:39"}
 ]
 ```
 
-- `videoId` pins the exact track. It is looked up, not searched, so it's deterministic. The
+- `videoId` pins the exact track, as does a bare 11-character videoId string. It is looked up,
+  not searched, so it's deterministic. (A one-word 11-letter query such as "Thunderbird" would
+  be read as an id; write it as `{"query": "Thunderbird"}`.) The
   query is still checked, and any disagreement is reported as a note rather than a block.
+  A pinned track that is a *mismatch* for its query gets a loud, non-blocking "PINNED TRACK
+  DOESN'T MATCH ITS QUERY" advisory: usually the query was edited and the stale videoId kept.
   Pinning is how to **accept a mismatch on purpose**, e.g. a track that YouTube Music only
   has under a different title.
 - `album` and `duration` (`"m:ss"` or seconds; +/-10s) are hints. A candidate that misses one
   is a mismatch, and the duration hint breaks ties between versions.
-- `build_playlist.py` writes `{"query", "videoId"}` pins back into the plan file after a
-  successful create or sync, or on a dry-run with `--pin`, so a later sync can't swap in a
-  different track. Mismatched entries are never auto-pinned.
+- `build_playlist.py` writes `{"query", "videoId"}` pins back into the plan file: every dry-run
+  pins its verified (`ok`) tracks, so the live run uses exactly what was checked, and a
+  successful create or sync also pins approximate (`close`) ones it used. Mismatched entries
+  are never auto-pinned. `--no-pin` leaves the plan file untouched (`--pin` is accepted as a
+  no-op for old commands).
 
 To choose a track by hand, use `scripts/search_tracks.py -n 5 "Artist - Title"`. It lists
 ranked candidates, each with its verdict and videoId. `--deep` always includes the catalog,

@@ -726,7 +726,7 @@ def _report_pins(plan_path: str, plan: dict, resolved_phases: list[dict], dry_ru
     statuses = ("ok",) if dry_run else ("ok", "close")
     n = pin_plan(plan_path, plan, resolved_phases, statuses)
     if n:
-        print(f"\nPinned {n} verified track(s) in {plan_path} (as {{\"query\", \"videoId\"}}), "
+        print(f"\nPinned {n} track(s) in {plan_path} (as {{\"query\", \"videoId\"}}), "
               "so later runs and syncs resolve to exactly these tracks.")
     unpinned = [t for p in resolved_phases for t in p["tracks"]
                 if t["match"]["status"] == "close" and "close" not in statuses]
