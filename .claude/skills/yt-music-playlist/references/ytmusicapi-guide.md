@@ -61,7 +61,78 @@ A **private** playlist can't be read at all this way: `--show`, `--sync`, `--fin
 skill's playlists unlisted (the default `privacy_status`); locally, `YTM_READ_AUTH=browser`
 reads a private one.
 
-## Auth for writes (browser-headers method)
+## Google OAuth for playlist writes
+
+Playlist writes go through the official **YouTube Data API v3** (`scripts/youtube_api.py`)
+with an OAuth refresh token for your real account, scoped to YouTube only
+(`https://www.googleapis.com/auth/youtube`: it can manage that account's playlists, videos,
+comments and subscriptions, but not Gmail, Drive or anything else). ytmusicapi's own OAuth has
+returned HTTP 400 since 2025-08 and won't be fixed.
+
+One-time setup, on a machine with a browser:
+
+1. **Project.** In https://console.cloud.google.com/ create a project (e.g.
+   `ytm-playlists`), then *APIs & Services → Library → YouTube Data API v3 → Enable*.
+2. **Consent screen.** *Google Auth Platform → Branding*: app name (e.g. `ytm-playlists`),
+   your email as support and developer contact. *Audience*: **External**; add your own Google
+   account under *Test users*; then **Publish app** (status "In production"). Don't submit for
+   verification. If the console offers a "Personal mode", that also works and skips the
+   unverified-app warning.
+   - **Why publish:** an External app left in *Testing* issues refresh tokens that expire
+     after **7 days**, which would mean re-consenting and updating the cloud env var weekly. A
+     published, unverified app shows one "Google hasn't verified this app" warning at consent
+     (*Advanced → Go to ytm-playlists (unsafe)*), then its token lasts until revoked or unused
+     for 6 months.
+3. **Client.** *Clients → Create client → Desktop app*; download the JSON
+   (`client_secret_….json`). Keep it out of every repo.
+4. **Consent.** Install the setup-only dependency, then run the consent. It opens a browser;
+   sign in to the account that has YouTube Music, and if asked to choose a channel (brand
+   accounts), pick the one YouTube Music uses:
+
+   ```bash
+   PY=~/.local/share/yt-music-playlist/venv/bin/python3
+   uv pip install --python $PY -r requirements.txt -r requirements-setup.txt   # or: $PY -m pip install ...
+   $PY scripts/setup_auth.py --google ~/Downloads/client_secret_XXXX.json
+   ```
+
+   It saves `~/.local/share/yt-music-playlist/google-oauth.json` (mode 0600) and prints the
+   channel title. `--verify-google` re-checks it later (2 units). Creating playlists needs
+   the account to have a YouTube channel; the check says so if it doesn't.
+5. **Cloud.** `$PY scripts/setup_auth.py --print-env` prints one
+   `YTM_GOOGLE_OAUTH_JSON=…` line for a cloud environment's environment variables (see
+   `cloud.md`). It's a credential: paste it only into a personal environment.
+
+Credentials are read from `$YTM_GOOGLE_OAUTH_JSON` first, then `google-oauth.json`.
+
+- **Revoking:** https://myaccount.google.com/permissions → the app → *Remove access*. That
+  kills the refresh token without signing anything out. Then redo step 4 (and 5).
+- **`invalid_grant` / "refresh token rejected":** the token was revoked, went 6 months unused,
+  or the app is still in Testing (7-day tokens). Publish the app if needed, then redo step 4
+  (and 5).
+- **`quotaExceeded`:** the project's 10,000 units for the day are spent; they reset at
+  midnight Pacific time.
+
+### Quota
+
+10,000 units/day per project. Reads go through unauthenticated ytmusicapi and cost nothing
+here. Each write is a separate 50-unit call (no batch insert); list calls cost 1 per page.
+
+| Operation | Units |
+|---|---|
+| `--list-playlists` | 1 per 50 playlists |
+| create, 15 tracks (1 playlist + 15 inserts + 1 verify list) | ~801 |
+| sync, diff-based, k tracks changed | ~100·k + 50 per move + 1 (≈ 400–500 for k = 4) |
+| sync, `--full-replace` (15 → 15) | ~1,501 |
+| finalize, add-exclude, dry-runs, search, lyrics, `--show` | 0 |
+| prune-unavailable | 50 per removed track |
+
+A typical session (create, two syncs, finalize) is ~1,700–2,000 units.
+
+## Auth for writes, legacy (browser-headers method)
+
+Temporary local fallback for `YTM_WRITER=browser`; it will be removed once the Data API path
+has been checked live. Never put `browser.json` in a cloud environment: it's a session cookie
+for the whole Google account.
 
 `ytmusicapi.setup(filepath=...)` (wrapped by `scripts/setup_auth.py`) prompts the user to
 paste request headers copied from music.youtube.com in the browser and writes them to a JSON
