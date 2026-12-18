@@ -165,6 +165,7 @@ class AnalyzeFallbackTest(unittest.TestCase):
             self.assertNotIn(key, feats)
         self.assertEqual(feats["arousal"], 5.0)
         self.assertEqual(self.stored["vid"]["source"], "preview")
+        self.assertEqual(feats["duration"], 301)  # the track's length, not the 30 s excerpt's
 
     def test_any_fetch_failure_falls_back(self):
         self.assertEqual(self.analyze(RuntimeError("403"))["source"], "preview")

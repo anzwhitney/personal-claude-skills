@@ -492,6 +492,9 @@ class Analyzer:
         if source == "preview":
             for key in PREVIEW_OMITTED:
                 feats.pop(key, None)
+            # The excerpt is 30 s long; keep the track's own length, which
+            # voice_verdict() compares to match other uploads of the recording.
+            feats["duration"] = duration_seconds
         feats.update(source=source, analyzer_version=ANALYZER_VERSION)
         if label:
             feats["label"] = label
