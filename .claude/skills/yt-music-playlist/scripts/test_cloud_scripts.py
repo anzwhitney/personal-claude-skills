@@ -26,6 +26,20 @@ class SyntaxTest(unittest.TestCase):
             subprocess.run(["bash", "-n", str(CLOUD / script)], check=True)
 
 
+class SetupTest(unittest.TestCase):
+    def test_refuses_to_replace_a_dir_that_isnt_a_venv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            precious = Path(tmp) / "not-a-venv"
+            precious.mkdir()
+            (precious / "keep.txt").write_text("x")
+            env = {**os.environ, "HOME": tmp, "YTM_VENV": str(precious), "YTM_SETUP_NO_AUDIO": "1"}
+            result = subprocess.run(["bash", str(CLOUD / "setup.sh")], capture_output=True, text=True, env=env,
+                                    stdin=subprocess.DEVNULL)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("isn't a venv", result.stderr)
+            self.assertTrue((precious / "keep.txt").exists())
+
+
 @unittest.skipUnless(have_deps() and shutil.which("git"), "needs the venv's packages and git")
 class PreflightTest(unittest.TestCase):
     def setUp(self):
