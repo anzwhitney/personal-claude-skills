@@ -13,8 +13,8 @@ The user's own best examples, and the calibration source for `protocol.json`'s
 - **"Anz Ketamine - Thunderstorm"** (`PL9yl9AZo1F72hyKFxNJJNAGJ7eC8EH7GX`)
 - **"Anz Ketamine - Water"** (`PL9yl9AZo1F73cSXaYVoE8d6loKElzvugh`)
 
-Their tracks are in the audio cache of the machine that analyzed them; on a new machine each
-first lookup analyzes the track (~15-30 s each), then it's cached. `analyze_tracks.py
+Their tracks are in the data repo's audio cache, shared by every machine and cloud session
+that has it; without it, each first lookup analyzes the track (~15-30 s each), then it's cached. `analyze_tracks.py
 --playlist ID` shows them, and any of their tracks makes a good `--similar-to` reference. What they share,
 as measured on 2026-09-24:
 

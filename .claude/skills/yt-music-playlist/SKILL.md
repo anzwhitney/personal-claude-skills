@@ -15,6 +15,12 @@ exist yet, create it with Python 3.13 or older and install `requirements.txt` fi
 `uv pip install --python`). Auth and the lyrics cache are shared across every consumer
 of this skill.
 
+Personal data (plans, exclude lists, voice verdicts, audio caches) lives in the user's private
+data repo when it's present, never in the skills repo: see `references/data-repo.md`. Plan files
+go in `ytm.plans_dir()` (`<data repo>/yt-music-playlist/plans/<YYYY-MM-DD>-<slug>.json`, or
+`/tmp` without a data repo); print it with
+`PYTHONPATH=scripts python3 -c 'import ytm; print(ytm.plans_dir())'`.
+
 ## Optional audio analysis
 
 When the request depends on how tracks actually *sound*, use `scripts/analyze_tracks.py`. That
@@ -53,6 +59,13 @@ invokes this skill's `build_playlist.py` with it.
    `scripts/setup_auth.py --verify-google` (2 quota units). If it reports no credentials, the
    user runs the one-time setup in `references/ytmusicapi-guide.md`, "Google OAuth for
    playlist writes" (it needs a browser: `setup_auth.py --google CLIENT_SECRET.json`).
+   Run `scripts/datarepo.sh pull` to get the latest data repo.
+
+   **Save to the data repo** with `scripts/datarepo.sh save "<what changed>"` after each live
+   create or sync, `--finalize`, exclude-list edits, `--mark-voice`, and analysis runs that grew
+   the caches (dry-run pins: once at the end of the turn). It commits and pushes straight to the
+   data repo's main branch; it's a no-op without a data repo. Exit 3 means a conflicting change
+   elsewhere: tell the user, never force it.
 
 2. **Curate.** Propose candidate tracks (as "Artist - Title" strings), honoring whatever
    protocol is in play (if any) plus the user's stated preferences. Use the exact artist and
@@ -62,7 +75,7 @@ invokes this skill's `build_playlist.py` with it.
    `scripts/search_tracks.py -n 5 "Artist - Title"`. It ranks candidates by match and gives
    each a verdict and videoId; add `--deep` to list every release carrying the title. Pin the
    one you mean as `{"query": "Artist - Title", "videoId": "..."}` in the plan. Write the
-   plan to a JSON file, e.g. `/tmp/plan.json`. If the request involves how tracks sound, check
+   plan to a JSON file in the plans dir (above), written `plan.json` below. If the request involves how tracks sound, check
    candidates with `scripts/analyze_tracks.py` (above) before committing them to the plan:
 
    ```json
@@ -84,7 +97,7 @@ invokes this skill's `build_playlist.py` with it.
    up, not searched), or an object that pins a `videoId` or adds `album` and `duration` hints. `vocal_ok` is optional — a list of queries (or videoIds) to manually
    clear if the vocal policy (if any) flags a verified false positive.
 
-3. **Dry-run.** Run `scripts/build_playlist.py [--protocol PATH] --plan /tmp/plan.json
+3. **Dry-run.** Run `scripts/build_playlist.py [--protocol PATH] --plan plan.json
    --dry-run`. It resolves every track, checks the result against its query and flags any
    protocol violations (timing, diversity, vocals). It then prints a full timeline with
    cumulative start times and each track's videoId. Nothing is created yet. A **MISMATCH**
@@ -142,9 +155,11 @@ state — `exclude-playlists.json` (prior playlists whose tracks should never be
 `exclude-tracks.json` (individually banned tracks). Either pass it as `--exclude-dir DIR` to
 every command in the workflow above (steps 3, 5, 7), or — for a consuming skill that always
 wants this on — bake it into that skill's `--protocol` config as `"exclude_dir"` so it never has
-to pass `--exclude-dir` itself (see `references/exclude-lists.md`); `--exclude-dir` on the
-command line overrides a protocol's value if both are given. With an exclude-dir in effect,
-from either source:
+to pass `--exclude-dir` itself (see `references/exclude-lists.md`). A protocol's
+`"data_subdir"` puts the lists in the private data repo instead, shared by every machine and
+cloud session; it beats `exclude_dir` when the data repo is found. `--exclude-dir` on the command
+line overrides both. Plan runs print which one is in use. With an exclude-dir in effect, from
+any source:
 
 - **Seed the playlist exclude-list (first run only).** If `exclude-playlists.json` doesn't
   exist yet in that dir, run `scripts/build_playlist.py --list-playlists`, show the user their
@@ -162,10 +177,14 @@ from either source:
   that records the playlist in the exclude-list so its tracks aren't reused in a future
   playlist. Do not finalize on the user's behalf just because a create or sync succeeded.
 
+Playlist id arguments (`--sync`, `--show`, `--finalize`, `--add-exclude`, ...) also accept a
+YouTube or YouTube Music playlist URL, such as a phone's share link.
+
 References (read only the one the task needs):
 - `references/ytmusicapi-guide.md`: install, auth, API call shapes and gotchas, track
   resolution and pinning, unavailable tracks.
 - `references/protocol-config.md`: the `--protocol` config schema.
 - `references/exclude-lists.md`: no-reuse tracking with `--exclude-dir`.
+- `references/data-repo.md`: the private data repo: layout, discovery, saving, setup.
 - `references/vocal-detection.md`: how the lyrics and title checks work, and their limits.
 - `references/audio-analysis.md`: audio features, install, cost and the `audio_policy` keys.
