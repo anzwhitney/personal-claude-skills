@@ -128,12 +128,24 @@ So `ytm.resolve_entry()` (used by every script) never trusts rank:
    Video". Version words in a suffix ("Live", "Remix", "Edit", "Version", ...) must agree with
    the query. The query artist may be any credited artist (a secondary credit gets a note).
    A query padded with album words ("Title Album") also matches.
+   - A query without " - " ("Max Cooper The Missing Piece", "Algal Bloom Break Interval
+     Music") matches when the result's title and one of its artists both occur in it as whole
+     words. Leftover words that aren't its artist, album or version words make it `close`
+     ("Wolfgang Voigt Gas Pop 1" for Gas's "Pop 1"). Without an artist, such a query must be
+     exactly the title.
+   - Titles that differ only in a number ("Thunderstorm Piano IV" vs "II", "Autumn Music 2"
+     vs "1") are a mismatch however similar; arabic and roman numbers compare by value.
+   - "(1 Hour)", "10 Hours", "Loop" mark a long-form variant, like "Live" or "Edit".
+   - A result title's movement number ("III. Break") or composer prefix naming its artist
+     ("Richter: Autumn 1" by Max Richter) is optional in the query.
 2. **Escalate until one verifiably matches:** the ~20 `songs` results, then the artist's whole
-   catalog (album and single tracklists), then `videos` results. The catalog crawl is a few
+   catalog (album and single tracklists), then `videos` results. For a query without " - ",
+   "the artist" is any `songs` result's artist whose name the query contains. The catalog crawl is a few
    seconds the first time for a big catalog. Release lists are cached for a week and
    tracklists indefinitely in `~/.local/share/yt-music-playlist/catalog-cache.json`. Delete
    that file to force a refresh.
-3. **Return a verdict:** `ok`, `close` (fuzzy title or artist, ratio >= 0.9; advisory),
+3. **Return a verdict:** `ok`, `close` (fuzzy title or artist, ratio >= 0.9, or a dash-less
+   query's unexplained words; advisory),
    `mismatch` (blocking in `build_playlist.py`; the best wrong candidate is still shown), or
    `pinned`. When equally good matches differ in length (e.g. a 5:11 and a 4:39 "Southern
    Jukebox Music"), the pick is arbitrary, so a note says so.

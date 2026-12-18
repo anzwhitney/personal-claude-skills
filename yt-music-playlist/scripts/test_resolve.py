@@ -13,14 +13,14 @@ def song(vid, artist, title, album, secs):
 
 
 class FakeClient:
-    def __init__(self, songs=(), videos=(), albums=None):
-        self.songs, self.videos, self.albums = list(songs), list(videos), albums or {}
+    def __init__(self, songs=(), videos=(), albums=None, artist="Max Cooper"):
+        self.songs, self.videos, self.albums, self.artist = list(songs), list(videos), albums or {}, artist
         self.calls = []
 
     def search(self, query, filter=None, limit=20):
         self.calls.append(filter)
         if filter == "artists":
-            return [{"artist": "Max Cooper", "browseId": "UCmax"}] if self.albums else []
+            return [{"artist": self.artist, "browseId": "UCartist"}] if self.albums and query == self.artist else []
         return self.songs if filter == "songs" else self.videos
 
     def get_artist(self, browse_id):
@@ -67,6 +67,22 @@ class Resolve(unittest.TestCase):
         t = ytm.resolve_entry(client, "Max Cooper - Let There Be")
         self.assertEqual((t["videoId"], t["matched_filter"], t["album"]), ("ZjCgJjFd1R4", "catalog", "Yearning for the Infinite"))
         self.assertTrue(ytm.CATALOG_CACHE_FILE.exists())
+
+    def test_dashless_query_escalates_to_named_artists_catalog(self):
+        # Live 2026-12-17: "Tibetan Eclipse Thunder Bliss" finds only other
+        # Tibetan Eclipse tracks among songs; Thunder Bliss is in the catalog.
+        client = FakeClient(
+            songs=[song("MtGd1AYagWE", "Tibetan Eclipse", "Deep Thunder",
+                        "Wind Chimes Sing to the Sky: Mystical Storms in Tibet", 190),
+                   song("5MJqvdQ0Lyg", "Tibetan Eclipse", "Twilight Thunderstorm Sounds",
+                        "Echoes of Wind Chimes in a Himalayan Thunderstorm", 301)],
+            albums={"MPREb_he": ("Himalayan Thunderstorms and the Silent Wisdom of Wind Chimes", [
+                {"videoId": "885Aucjd-FE", "title": "Thunder Bliss", "artists": [{"name": "Tibetan Eclipse"}],
+                 "duration_seconds": 272}])},
+            artist="Tibetan Eclipse",
+        )
+        t = ytm.resolve_entry(client, "Tibetan Eclipse Thunder Bliss")
+        self.assertEqual((t["videoId"], t["matched_filter"], t["match"]["status"]), ("885Aucjd-FE", "catalog", "ok"))
 
     def test_unmatched_is_mismatch_not_none(self):
         client = FakeClient(songs=[song("40OAsTtdS3o", "Dermot Kennedy", "Lost", "Without Fear", 225)])
