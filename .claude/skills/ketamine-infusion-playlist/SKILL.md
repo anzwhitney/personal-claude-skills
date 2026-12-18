@@ -59,11 +59,13 @@ feature cache, but can't analyze new ones.
 
 ## Workflow
 
-1. **Preflight.** Ensure the shared venv exists and `ytmusicapi` is installed. Run
-   `$PY $YTM/scripts/setup_auth.py` — it verifies existing auth with a live search, or
-   walks the user through capturing browser headers if none exists yet or the existing ones are
-   stale. (Auth is account-level and shared with any other playlist skill built on
-   `yt-music-playlist`.)
+1. **Preflight.** Ensure the shared venv exists and its `requirements.txt` is installed.
+   Curation and dry-runs need no login. Before the first create, sync or prune of a session,
+   run `$PY $YTM/scripts/setup_auth.py --verify-google`: playlist writes go through the
+   YouTube Data API with the user's OAuth token. If it reports no credentials, the user runs
+   the one-time setup in the shared skill's `references/ytmusicapi-guide.md`, "Google OAuth
+   for playlist writes". (The credentials are account-level and shared with any other playlist
+   skill built on `yt-music-playlist`.)
 
 1b. **Check for unavailable tracks.** Run
    `$PY $ENGINE --protocol $KTM/protocol.json --check-availability`.
@@ -172,15 +174,16 @@ feature cache, but can't analyze new ones.
    tell them the next three steps.
 
 8. **Review.** The user listens. If they want to inspect the live playlist's current contents
-   (including `setVideoId`, needed for editing), run `$PY $ENGINE --show PLAYLIST_ID`.
+   with videoIds, run `$PY $ENGINE --show PLAYLIST_ID`.
 
 9. **Sync edits.** If the user wants changes, edit the plan file and run
    `$PY $ENGINE --protocol $KTM/protocol.json --sync PLAYLIST_ID --plan plan.json --dry-run` to
    preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
-   (full remove-and-re-add in plan order) without treating the playlist's own current tracks as
-   already-used. Repeat steps 8-9 as needed. To add tracks you already have videoIds for, put
-   them in the plan (bare videoIds are fine) and sync; never edit the playlist with ytmusicapi
-   calls directly, which skips the phase, diversity, lyrics and 50:00 checks.
+   with the fewest edits (the dry-run lists them, at 50 Data API units each), without treating
+   the playlist's own current tracks as already-used. Repeat steps 8-9 as needed. To add tracks
+   you already have videoIds for, put them in the plan (bare videoIds are fine) and sync; never
+   edit the playlist with direct API calls, which skips the phase, diversity, lyrics and 50:00
+   checks.
 
 10. **Finalize.** Once the user explicitly confirms the playlist is done, run
     `$PY $ENGINE --protocol $KTM/protocol.json --finalize PLAYLIST_ID`. This is the only step

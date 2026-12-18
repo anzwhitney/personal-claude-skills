@@ -47,9 +47,12 @@ invokes this skill's `build_playlist.py` with it.
 
 ## Workflow
 
-1. **Preflight.** Ensure the venv exists (Python ≤3.13) and `ytmusicapi` is installed. Run
-   `scripts/setup_auth.py` — it verifies existing auth with a live search, or walks the user
-   through capturing browser headers if none exists yet or the existing ones are stale.
+1. **Preflight.** Ensure the venv exists (Python ≤3.13) and `requirements.txt` is installed.
+   Searching, auditioning and dry-runs need **no login**. Creating or editing a playlist goes
+   through the YouTube Data API: before the first live write of a session, run
+   `scripts/setup_auth.py --verify-google` (2 quota units). If it reports no credentials, the
+   user runs the one-time setup in `references/ytmusicapi-guide.md`, "Google OAuth for
+   playlist writes" (it needs a browser: `setup_auth.py --google CLIENT_SECRET.json`).
 
 2. **Curate.** Propose candidate tracks (as "Artist - Title" strings), honoring whatever
    protocol is in play (if any) plus the user's stated preferences. Use the exact artist and
@@ -108,23 +111,24 @@ invokes this skill's `build_playlist.py` with it.
 5. **Create.** Once the user approves, run the same command without `--dry-run`. This creates
    the playlist (privacy/title/description from the protocol, or generic defaults without one)
    and adds the resolved tracks in order. It then writes each verified track's `videoId` into
-   the plan file, so later dry-runs and syncs use exactly these tracks. Report the playlist URL
-   and final timeline back to the user.
+   the plan file, so later dry-runs and syncs use exactly these tracks. It prints the Data API
+   quota it used (~800 of the 10,000 daily units for 15 tracks). Report the playlist URL and
+   final timeline back to the user.
 
 6. **Review.** The user listens. If they want to inspect the live playlist's current contents
-   (including `setVideoId`, needed for editing), run `scripts/build_playlist.py --show
-   PLAYLIST_ID`.
+   with videoIds, run `scripts/build_playlist.py --show PLAYLIST_ID`.
 
 7. **Sync edits.** If the user wants changes, edit the plan file and run
    `scripts/build_playlist.py [--protocol PATH] --sync PLAYLIST_ID --plan plan.json --dry-run`
    to preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
-   (full remove-and-re-add in plan order). Pinned entries resolve to the same tracks, so only
-   the entries you changed are re-searched. Repeat steps 6-7 as needed.
+   with the fewest edits: the dry-run lists each remove, insert and move and its quota cost
+   (50 units each). `--full-replace` empties and refills it instead, at ~50 units per track
+   removed and added. Pinned entries resolve to the same tracks, so only the entries you changed
+   are re-searched. Repeat steps 6-7 as needed.
 
    To put tracks you already have videoIds for into a live playlist, add them to the plan
    (bare videoIds are fine) and `--sync` it, dry-run first. Don't edit the playlist with
-   ytmusicapi calls directly: that skips the phase-timing, diversity, lyrics and boundary
-   checks.
+   direct API calls: that skips the phase-timing, diversity, lyrics and boundary checks.
 
 ## Optional: avoid reusing tracks across playlists
 
