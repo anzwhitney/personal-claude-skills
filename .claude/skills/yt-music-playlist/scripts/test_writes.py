@@ -149,9 +149,28 @@ class WritesTest(Base):
 
     def test_create_repairs_out_of_order_inserts(self):
         writer = FakeWriter(scramble_inserts=True)
-        rc, out = self.create(writer, ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
+        with mock.patch.object(build_playlist.time, "sleep") as sleep:
+            rc, out = self.create(writer, ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
         self.assertEqual(writer.vids("PLnew"), ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
         self.assertIn("repairing", out)
+        sleep.assert_called_once()
+
+    def test_verify_waits_out_a_stale_list_instead_of_repairing(self):
+        target = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]
+        writer = FakeWriter({"PL1": target})
+        real_list = writer.list_items
+        lists = []
+
+        def lagging_list(pid):
+            items = real_list(pid)
+            lists.append(pid)
+            return items[:-1] if len(lists) == 1 else items  # first read misses the last insert
+
+        writer.list_items = lagging_list
+        with mock.patch.object(build_playlist.time, "sleep"):
+            self.assertTrue(build_playlist._verify_order(writer, "PL1", target))
+        self.assertEqual(writer.vids("PL1"), target)
+        self.assertFalse([c for c in writer.calls if c[0] in ("insert", "delete", "move")])
 
     def test_sync_applies_only_the_diff(self):
         live = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]

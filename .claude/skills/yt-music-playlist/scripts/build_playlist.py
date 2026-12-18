@@ -94,6 +94,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -223,12 +224,22 @@ def _report_units(writer) -> None:
         print(f"Data API units used: {quota_note(writer.units_used)}")
 
 
+VERIFY_SETTLE_SECONDS = 3
+
+
 def _verify_order(writer, playlist_id: str, target: list[str]) -> bool:
     """Re-read the playlist and repair its order with the fewest edits. The
     Data API can land rapid inserts out of order. Writers whose reads lag
     their writes (diff_sync False) aren't checked."""
     if not writer.diff_sync:
         return True
+    items = writer.list_items(playlist_id)
+    if [i["videoId"] for i in items] == target:
+        return True
+    # A list right after a burst of writes can lag them. Repairing from a
+    # stale view would re-insert tracks that did land (duplicates), so look
+    # again once before editing anything.
+    time.sleep(VERIFY_SETTLE_SECONDS)
     items = writer.list_items(playlist_id)
     if [i["videoId"] for i in items] == target:
         return True
