@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Keep the private data repo (references/data-repo.md) in sync.
 #
-#   datarepo.sh pull            fetch others' changes (run at session start)
+#   datarepo.sh pull            fetch others' changes (run at session start); on a
+#                               conflict, aborts and leaves the tree as it was
 #   datarepo.sh save "<msg>"    commit everything, rebase onto the remote, push
 #
 # Commits go straight to the data repo's current branch (its default branch):
@@ -23,6 +24,14 @@ if [ -z "$root" ]; then
   exit 0
 fi
 
+in_rebase() {
+  local gd
+  gd="$(git -C "$1" rev-parse --git-path rebase-merge)"; [ "${gd#/}" = "$gd" ] && gd="$1/$gd"
+  [ -d "$gd" ] && return 0
+  gd="$(git -C "$1" rev-parse --git-path rebase-apply)"; [ "${gd#/}" = "$gd" ] && gd="$1/$gd"
+  [ -d "$gd" ]
+}
+
 has_upstream() { git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; }
 
 cmd="${1:-}"
@@ -35,7 +44,13 @@ case "$cmd" in
     if git -C "$root" pull --rebase --autostash --quiet; then
       echo "data repo: $root up to date"
     else
-      echo "data repo: pull failed in $root; resolve it with git there" >&2
+      # Never leave a session working in a half-rebased tree (conflict
+      # markers in the exclude lists): abort, which also restores the
+      # autostash, and leave the merge to a human.
+      conflicted="$(git -C "$root" diff --name-only --diff-filter=U | tr '\n' ' ')"
+      in_rebase "$root" && git -C "$root" rebase --abort
+      echo "data repo: pull failed in $root${conflicted:+ (conflict in: $conflicted)}; left as it was before the pull." >&2
+      echo "  Merge by hand there (local commits vs. the remote), then push." >&2
       exit 1
     fi
     ;;

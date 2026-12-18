@@ -104,6 +104,25 @@ class DataRepoScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / "new.json").exists())
 
+    def test_pull_conflict_leaves_no_rebase_in_progress(self):
+        (self.root / "x.json").write_text('{"mine": 1}\n')
+        git(self.root, "add", "-A", env=self.env)
+        git(self.root, "commit", "-qm", "mine", env=self.env)
+        (self.root / "wip.json").write_text("{}\n")  # uncommitted: autostashed, then restored
+        other = self.clone("other")
+        (other / "x.json").write_text('{"theirs": 1}\n')
+        git(other, "add", "-A", env=self.env)
+        git(other, "commit", "-qm", "theirs", env=self.env)
+        git(other, "push", "-q", env=self.env)
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("x.json", result.stderr)
+        git_dir = Path(git(self.root, "rev-parse", "--git-dir", env=self.env).strip())
+        git_dir = git_dir if git_dir.is_absolute() else self.root / git_dir
+        self.assertFalse((git_dir / "rebase-merge").exists() or (git_dir / "rebase-apply").exists())
+        self.assertEqual((self.root / "x.json").read_text(), '{"mine": 1}\n')
+        self.assertTrue((self.root / "wip.json").exists())
+
     def test_legacy_mode_is_a_no_op(self):
         env = {k: v for k, v in self.env.items() if k != "YTM_DATA_ROOT"}
         env["YTM_DATA_REPO_NAME"] = "no-such-data-repo-for-tests"
