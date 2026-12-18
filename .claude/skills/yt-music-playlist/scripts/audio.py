@@ -28,7 +28,14 @@ Feature dict (one per videoId, see analyze()):
                below ~1.5 the bpm is unreliable, common for ambient)
   key, scale, key_strength
   styles       top Discogs styles, e.g. [["Electronic/Ambient", 0.62], ...]
-  duration, source ("full"), analyzer_version, label ("Artist - Title")
+  duration, source, analyzer_version, label ("Artist - Title")
+
+source is "full" (the whole track, via yt-dlp) or "preview" (Deezer's
+30-second preview, used where yt-dlp is blocked, as in cloud sessions).
+Preview features omit loud_start, loud_end, loud_contour and
+voice_segments, since a mid-track excerpt says nothing about the track's
+edges or where in it a voice falls; every other value
+comes from the excerpt alone, so treat it as approximate.
 """
 from __future__ import annotations
 
@@ -275,10 +282,30 @@ class _QuietLogger:
     def error(self, msg: str) -> None: ...
 
 
+class BotCheckError(RuntimeError):
+    """YouTube wants a signed-in browser ("Sign in to confirm you're not a
+    bot"), as it does for datacenter IPs. Retrying doesn't help."""
+
+
+class NoPreviewError(RuntimeError):
+    """No Deezer preview matches the track."""
+
+
+BOT_CHECK_MARKERS = ("Sign in to confirm", "not a bot")
+PREVIEW_DURATION_TOLERANCE_SECONDS = 5
+DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+# Meaningless for a 30 s mid-track excerpt: the edges, and voice timestamps.
+PREVIEW_OMITTED = ("loud_start", "loud_end", "loud_contour", "voice_segments")
+
+
 def fetch_audio(video_id: str, dest_dir: Path, attempts: int = 3) -> Path:
     """Download a track's best audio-only stream (m4a preferred) into dest_dir.
     YouTube intermittently answers a stream request with 403 (a retry of the
-    same request usually succeeds), so failures are retried with backoff."""
+    same request usually succeeds), so failures are retried with backoff.
+    A bot check isn't retried: it raises BotCheckError at once, and so does
+    any call in a cloud session, where YouTube is assumed to block yt-dlp."""
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        raise BotCheckError("yt-dlp isn't tried in cloud sessions (YouTube bot-checks datacenter IPs)")
     import yt_dlp
 
     opts = {
@@ -301,10 +328,50 @@ def fetch_audio(video_id: str, dest_dir: Path, attempts: int = 3) -> Path:
                 info = ydl.extract_info(f"https://music.youtube.com/watch?v={video_id}", download=True)
                 return Path(ydl.prepare_filename(info))
         except yt_dlp.utils.DownloadError as exc:
+            if any(marker in str(exc) for marker in BOT_CHECK_MARKERS):
+                raise BotCheckError(str(exc).splitlines()[0]) from None
             last_exc = exc
             if attempt < attempts:
                 time.sleep(2 * attempt)
     raise last_exc
+
+
+def _deezer_search(query: str) -> list[dict[str, Any]]:
+    from urllib.parse import urlencode
+
+    url = f"{DEEZER_SEARCH_URL}?{urlencode({'q': query, 'limit': 10})}"
+    with urllib.request.urlopen(url, timeout=20, context=_download_context()) as resp:
+        return json.load(resp).get("data") or []
+
+
+def fetch_preview(label: str | None, duration_seconds: int | None, dest_dir: Path) -> Path:
+    """Download Deezer's 30-second preview of "Artist - Title" into dest_dir.
+
+    Takes the first search result that match.match_track accepts for the
+    label and whose full length is within PREVIEW_DURATION_TOLERANCE_SECONDS
+    of the YouTube Music track's, so a different version isn't analyzed in
+    its place. The preview URL is signed and short-lived: it's downloaded at
+    once and never stored. Raises NoPreviewError when nothing matches."""
+    from match import match_track, parse_query
+
+    if not label or not duration_seconds:
+        raise NoPreviewError("a preview needs the track's \"Artist - Title\" and length")
+    artist, title = parse_query(label)
+    queries = [f'artist:"{artist}" track:"{title}"', label] if artist else [label]
+    for query in queries:
+        for hit in _deezer_search(query):
+            if not hit.get("preview") or abs((hit.get("duration") or 0) - duration_seconds) > PREVIEW_DURATION_TOLERANCE_SECONDS:
+                continue
+            candidate = {"title": hit.get("title") or "", "artists": [(hit.get("artist") or {}).get("name", "")],
+                         "album": (hit.get("album") or {}).get("title"), "duration_seconds": hit.get("duration")}
+            if match_track(label, candidate, duration_hint=duration_seconds)["status"] == "mismatch":
+                continue
+            dest = dest_dir / f"preview-{hit.get('id', 'x')}.mp3"
+            with urllib.request.urlopen(hit["preview"], timeout=60, context=_download_context()) as resp, \
+                    dest.open("wb") as out:
+                shutil.copyfileobj(resp, out)
+            return dest
+    raise NoPreviewError(f"no Deezer preview matches {label!r} at {duration_seconds}s")
 
 
 # --- Analysis ---
@@ -389,9 +456,16 @@ class Analyzer:
         feats["duration"] = int(round(len(mono) / sr))
         return feats, {"effnet": emb.mean(axis=0), "styles": style_act}
 
-    def analyze(self, video_id: str, label: str | None = None, refresh: bool = False) -> dict[str, Any]:
+    def analyze(self, video_id: str, label: str | None = None, refresh: bool = False,
+                duration_seconds: int | None = None) -> dict[str, Any]:
         """Cached features for a videoId, fetching and analyzing on a miss.
-        Raises on download/decode failure; callers decide how to report it."""
+
+        When yt-dlp fails (always, in cloud sessions), falls back to the
+        track's Deezer preview, which needs label and duration_seconds; set
+        YTM_AUDIO_PREVIEW_FALLBACK=0 to turn that off, or YTM_FORCE_PREVIEW=1
+        to skip yt-dlp. A later --refresh where yt-dlp works replaces preview
+        features with full ones. Raises on download/decode failure; callers
+        decide how to report it."""
         if not refresh:
             cached = cached_features(video_id)
             if cached:
@@ -399,10 +473,29 @@ class Analyzer:
         AUDIO_TMP_DIR.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(dir=AUDIO_TMP_DIR))
         try:
-            feats, vectors = self.analyze_file(fetch_audio(video_id, tmp))
+            source = "full"
+            try:
+                if os.environ.get("YTM_FORCE_PREVIEW") == "1":
+                    raise BotCheckError("YTM_FORCE_PREVIEW=1")
+                path = fetch_audio(video_id, tmp)
+            except Exception as exc:
+                if os.environ.get("YTM_AUDIO_PREVIEW_FALLBACK") == "0":
+                    raise
+                try:
+                    path = fetch_preview(label, duration_seconds, tmp)
+                except NoPreviewError as no_preview:
+                    raise RuntimeError(f"{str(exc).splitlines()[0][:120]}; {no_preview}") from None
+                source = "preview"
+            feats, vectors = self.analyze_file(path)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        feats.update(source="full", analyzer_version=ANALYZER_VERSION)
+        if source == "preview":
+            for key in PREVIEW_OMITTED:
+                feats.pop(key, None)
+            # The excerpt is 30 s long; keep the track's own length, which
+            # voice_verdict() compares to match other uploads of the recording.
+            feats["duration"] = duration_seconds
+        feats.update(source=source, analyzer_version=ANALYZER_VERSION)
         if label:
             feats["label"] = label
         _store(video_id, feats, vectors)
@@ -418,7 +511,8 @@ class FeatureSource:
         self.refresh = refresh
         self._analyzer: Analyzer | None = None
 
-    def get(self, video_id: str, label: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    def get(self, video_id: str, label: str | None = None,
+            duration_seconds: int | None = None) -> tuple[dict[str, Any] | None, str | None]:
         if not self.refresh:
             cached = cached_features(video_id)
             if cached:
@@ -426,7 +520,8 @@ class FeatureSource:
         try:
             if self._analyzer is None:
                 self._analyzer = Analyzer()
-            return self._analyzer.analyze(video_id, label, refresh=self.refresh), None
+            return self._analyzer.analyze(video_id, label, refresh=self.refresh,
+                                          duration_seconds=duration_seconds), None
         except Exception as exc:  # noqa: BLE001 - reported per track, never fatal
             return None, f"{type(exc).__name__}: {str(exc).splitlines()[0][:160]}"
 
@@ -510,13 +605,20 @@ def transition(a: dict[str, Any], b: dict[str, Any],
     seconds, because a quiet fade-out followed by a normal start is not
     jarring, and drops into a quiet intro are routine in hand-curated
     sessions; a track that opens clearly louder than what came before is."""
+    preview = is_preview(a) or is_preview(b)
     prev, start = playback_level(a, "lufs", normalization), playback_level(b, "loud_start", normalization)
     return {
-        "loudness_rise_lu": None if prev is None or start is None else round(start - prev, 1),
+        # A preview's levels come from 30 s mid-track: not comparable at a join.
+        "loudness_rise_lu": None if preview or prev is None or start is None else round(start - prev, 1),
+        "preview": preview,
         "arousal_delta": round(b["arousal"] - a["arousal"], 2),
         "tempo_ratio": tempo_ratio(a, b, min_bpm_conf),
         "key_distance": key_distance(a, b),
     }
+
+
+def is_preview(feats: dict[str, Any] | None) -> bool:
+    return bool(feats) and feats.get("source") == "preview"
 
 
 def style_similarity(video_id_a: str, video_id_b: str) -> float | None:
@@ -543,7 +645,8 @@ def summary_columns(feats: dict[str, Any] | None) -> str:
     loud = f"{_fmt_db(feats.get('loud_start'))}>{_fmt_db(feats.get('loud_end'))}"
     return (f"voc{feats['voice_frac'] * 100:3.0f}% ar{feats['arousal']:4.1f} "
             f"rlx{feats['relaxed']:4.2f} {feats['lufs']:5.1f}LU {loud:>7} "
-            f"{bpm:>4}bpm {camelot(feats) or '?':>3} {short_styles(feats):<22}")
+            f"{bpm:>4}bpm {camelot(feats) or '?':>3} {short_styles(feats):<22}"
+            + (" (preview)" if is_preview(feats) else ""))
 
 
 def short_styles(feats: dict[str, Any], n: int = 2) -> str:

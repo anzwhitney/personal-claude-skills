@@ -404,7 +404,7 @@ def _apply_audio_checks(
     arc runs against the protocol's per-segment "arc". Attaches each track's
     features as track["audio"] for the timeline. Never produces a blocking
     issue -- these are listening aids, not rules."""
-    from audio import FeatureSource, audio_unavailable_reason, transition, voice_verdict
+    from audio import FeatureSource, audio_unavailable_reason, is_preview, transition, voice_verdict
 
     all_tracks = [(phase, track) for phase in resolved_phases for track in phase["tracks"]]
     if not all_tracks:
@@ -422,7 +422,7 @@ def _apply_audio_checks(
         if reason and track["videoId"] in misses:
             track["audio"] = None
             continue
-        feats, err = source.get(track["videoId"], f"{track['artist']} - {track['title']}")
+        feats, err = source.get(track["videoId"], f"{track['artist']} - {track['title']}", track.get("duration_seconds"))
         track["audio"] = feats
         if err:
             issues.append(f"[{phase['name']}] audio unanalyzed ({err}): {_label(track)}")
@@ -444,7 +444,8 @@ def _apply_audio_checks(
                 segs = feats.get("voice_segments") or []
                 when = ", ".join(f"{format_mmss(x)}-{format_mmss(y)}" for x, y in segs[:4]) + (" ..." if len(segs) > 4 else "")
                 where = f" at {when}" if segs else ""
-                issues.append(f"[{phase['name']}] possible voice in audio ({feats['voice_frac']:.0%} of track{where}; "
+                share = "of the 30 s preview" if is_preview(feats) else f"of track{where}"
+                issues.append(f"[{phase['name']}] possible voice in audio ({feats['voice_frac']:.0%} {share}; "
                               f"listen, then record with analyze_tracks.py --mark-voice): {_label(track)} "
                               f"{url}&t={segs[0][0] if segs else 0}s")
 
@@ -461,7 +462,8 @@ def _apply_audio_checks(
         if max_loud is not None and t["loudness_rise_lu"] is not None and t["loudness_rise_lu"] > max_loud:
             issues.append(f"[{where}] opens {t['loudness_rise_lu']:+.1f} LU louder than the previous track {pair}")
         if max_arousal is not None and abs(t["arousal_delta"]) > max_arousal:
-            issues.append(f"[{where}] energy jump (arousal {t['arousal_delta']:+.1f}) {pair}")
+            note = " (preview: approximate; edges not checked)" if t["preview"] else ""
+            issues.append(f"[{where}] energy jump (arousal {t['arousal_delta']:+.1f}){note} {pair}")
         if max_tempo is not None and t["tempo_ratio"] is not None and t["tempo_ratio"] > max_tempo:
             issues.append(f"[{where}] tempo jump (x{t['tempo_ratio']:.2f}) {pair}")
 

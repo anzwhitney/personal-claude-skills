@@ -72,7 +72,8 @@ def resolve_items(client, entries: list) -> list[dict]:
         if track["match"]["status"] == "mismatch":
             print(f"MISMATCH: {entry_label(entry)!r} resolved to {track['artist']} - {track['title']!r} "
                   f"({'; '.join(track['match']['problems'])}); pin the intended videoId", file=sys.stderr)
-        items.append({"videoId": track["videoId"], "label": f"{track['artist']} - {track['title']}"})
+        items.append({"videoId": track["videoId"], "label": f"{track['artist']} - {track['title']}",
+                      "duration": track.get("duration_seconds")})
     return items
 
 
@@ -100,7 +101,8 @@ def playlist_items(client, playlist_id: str) -> list[dict]:
             continue
         artists = t.get("artists") or []
         artist = artists[0]["name"] if artists else "Unknown"
-        items.append({"videoId": t["videoId"], "label": f"{artist} - {t.get('title')}"})
+        items.append({"videoId": t["videoId"], "label": f"{artist} - {t.get('title')}",
+                      "duration": t.get("duration_seconds")})
     return items
 
 
@@ -162,7 +164,8 @@ def main() -> int:
         if item["videoId"] in misses:
             item["features"], item["error"] = None, "not cached, and audio analysis isn't installed"
             continue
-        feats, err = source.get(item["videoId"], item["label"])
+        label = item["label"] if item["label"] != item["videoId"] else None
+        feats, err = source.get(item["videoId"], label, item.get("duration"))
         item["features"], item["error"] = feats, err
         if feats and item["label"] == item["videoId"] and feats.get("label"):
             item["label"] = feats["label"]
@@ -209,8 +212,9 @@ def main() -> int:
                 tempo = "?" if p["tempo_ratio"] is None else f"{p['tempo_ratio']:.2f}"
                 keyd = "?" if p["key_distance"] is None else p["key_distance"]
                 jump = "?" if p["loudness_rise_lu"] is None else f"{p['loudness_rise_lu']:+.1f}"
+                edges = "  (preview: edges not checked)" if p["preview"] else ""
                 print(f"  {jump:>6}LU  ar{p['arousal_delta']:+5.1f}  tempo {tempo:>4}  key {keyd}  "
-                      f"{p['from']}  ->  {p['to']}")
+                      f"{p['from']}  ->  {p['to']}{edges}")
 
     failed = [i for i in items if i["error"]]
     return 3 if misses else 2 if failed else 0
