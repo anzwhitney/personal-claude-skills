@@ -43,8 +43,8 @@ phase names, no timing/diversity checks, vocal detection off).
   signals as advisory only, never blocking), or `"block"` (confirmed lyrics is a hard block).
   `exception_after_seconds` + `exception_slot: "last"` allow exactly one vocal track — the
   playlist's final track — if it starts at/after that mark (e.g. a deliberate vocal closer). A
-  plan's top-level `"vocal_ok": ["Artist - Title", ...]` list manually clears a query the
-  heuristics flag as a verified false positive, regardless of mode. How the lyrics and title
+  plan's top-level `"vocal_ok": ["Artist - Title", ...]` list (queries or videoIds) manually
+  clears a track the heuristics flag as a verified false positive, regardless of mode. How the lyrics and title
   signals work, and their false-negative risk: `vocal-detection.md`.
 - **`title_prefix` / `privacy_status` / `description`**: defaults used when creating a playlist,
   if the plan doesn't set its own `"title"`.
