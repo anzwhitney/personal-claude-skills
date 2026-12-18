@@ -368,11 +368,14 @@ PLAN_ENTRY_KEYS = {"query", "videoId", "album", "duration", "note"}
 def normalize_entry(entry: str | dict[str, Any]) -> dict[str, Any]:
     """A plan track entry, as {"query", "videoId", "album", "duration"}.
 
-    Plain "Artist - Title" strings stay supported. An object may pin an exact
-    track with "videoId" (the query is then only checked, not searched) and/or
-    give "album"/"duration" ("m:ss" or seconds) hints for an unpinned search.
+    Plain "Artist - Title" strings stay supported, and a bare 11-character
+    videoId string pins that track. An object may pin an exact track with
+    "videoId" (the query is then only checked, not searched) and/or give
+    "album"/"duration" ("m:ss" or seconds) hints for an unpinned search.
     """
     if isinstance(entry, str):
+        if VIDEO_ID_RE.match(entry):
+            return {"query": None, "videoId": entry, "album": None, "duration": None}
         return {"query": entry, "videoId": None, "album": None, "duration": None}
     if not isinstance(entry, dict):
         raise ValueError(f"plan track entry must be a string or object, got {entry!r}")
@@ -511,18 +514,36 @@ def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict
 
 
 def lookup_video(client, video_id: str) -> dict[str, Any] | None:
-    """Metadata (title, artists, album, length) for one videoId."""
+    """Metadata (title, artists, album, length) for one videoId, from its
+    watch playlist, else (no album) from get_song()."""
     try:
         tracks = client.get_watch_playlist(videoId=video_id, limit=1).get("tracks") or []
     except Exception:  # noqa: BLE001
-        return None
+        tracks = []
     track = next((t for t in tracks if t.get("videoId") == video_id), None)
     if track is None:
-        return None
+        return _lookup_song(client, video_id)
     cand = _candidate(None, track, "pinned")
     if track.get("videoType") and track["videoType"] != "MUSIC_VIDEO_TYPE_ATV":
         cand["video_type"] = "video"
     return cand
+
+
+_TOPIC_SUFFIX = re.compile(r"\s+-\s+Topic$")
+
+
+def _lookup_song(client, video_id: str) -> dict[str, Any] | None:
+    try:
+        details = (client.get_song(video_id) or {}).get("videoDetails") or {}
+    except Exception:  # noqa: BLE001
+        return None
+    if details.get("videoId") != video_id:
+        return None
+    seconds = details.get("lengthSeconds")
+    r = {"videoId": video_id, "title": details.get("title"),
+         "artists": [{"name": _TOPIC_SUFFIX.sub("", details.get("author") or "")}],
+         "duration_seconds": int(seconds) if seconds else None}
+    return _candidate(None, r, "pinned")
 
 
 def resolve_candidates(client, query: str, limit: int = 5, album: str | None = None,
@@ -564,7 +585,8 @@ def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
     """Resolve one plan entry to a track dict with a "match" verdict.
 
     match["status"]: "ok" | "close" | "mismatch" | "pinned" (an explicit
-    videoId -- trusted, but any disagreement with the query is noted).
+    videoId -- trusted, but any disagreement with the query is noted, and
+    match["query_status"] holds the query check's own status).
     match["notes"] can include an ambiguity warning when equally good
     versions of different lengths exist. None if nothing was found at all.
     """
@@ -578,7 +600,8 @@ def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
         notes = []
         if verdict and verdict["status"] != "ok":
             notes = [f"pinned despite: {p}" for p in verdict["problems"]] + verdict["notes"]
-        track["match"] = {"status": "pinned", "score": None, "problems": [], "notes": notes}
+        track["match"] = {"status": "pinned", "score": None, "problems": [], "notes": notes,
+                          "query_status": verdict["status"] if verdict else None}
         return track
 
     ranked = resolve_candidates(client, e["query"], limit=0, album=e["album"], duration=e["duration"])
