@@ -45,18 +45,19 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from ytm import STATE_DIR, ensure_state_dir, label_key, same_length
+from ytm import DATA_DIR, STATE_DIR, label_key, same_length
 
 ANALYZER_VERSION = 2
 
+# Models and scratch downloads are per-machine; the caches are durable data.
 MODELS_DIR = STATE_DIR / "models"
 AUDIO_TMP_DIR = STATE_DIR / "audio-tmp"
-FEATURES_CACHE_FILE = STATE_DIR / "audio-features.json"
-EMBEDDINGS_CACHE_FILE = STATE_DIR / "audio-embeddings.json"
+FEATURES_CACHE_FILE = DATA_DIR / "audio-features.json"
+EMBEDDINGS_CACHE_FILE = DATA_DIR / "audio-embeddings.json"
 # The user's own listening verdicts on voice, which override the detector:
 # it confuses water, rain and lofi textures with voice, and can't be
 # thresholded into agreeing with a human ear.
-VOICE_VERDICTS_FILE = STATE_DIR / "voice-verdicts.json"
+VOICE_VERDICTS_FILE = DATA_DIR / "voice-verdicts.json"
 VOICE_VERDICTS = ("salient", "ok")  # needs restricting / no voice or only unobtrusive background
 
 MODEL_BASE_URL = "https://essentia.upf.edu/models"
@@ -142,7 +143,7 @@ def _load_json(path: Path) -> dict[str, Any]:
 
 
 def _save_per_line(path: Path, data: dict[str, Any]) -> None:
-    ensure_state_dir()
+    path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"{json.dumps(k)}: {json.dumps(data[k], sort_keys=True, ensure_ascii=False)}"
              for k in sorted(data)]
     tmp = path.with_suffix(".tmp")
