@@ -17,7 +17,15 @@ supported() { "$1" -c 'import sys; sys.exit(not ((3, 10) <= sys.version_info[:2]
 if [ -x "$py" ] && supported "$py"; then
   echo "venv: ok ($("$py" -V 2>&1), $venv)"
 else
-  [ -e "$venv" ] && { echo "venv: $venv has no usable python (3.10-3.13); rebuilding"; rm -rf "$venv"; }
+  if [ -e "$venv" ]; then
+    # Only ever delete a venv: YTM_VENV is user-supplied, and a typo must not cost a directory.
+    if [ ! -f "$venv/pyvenv.cfg" ]; then
+      echo "venv: $venv exists but isn't a venv (no pyvenv.cfg); refusing to replace it. Fix YTM_VENV." >&2
+      exit 1
+    fi
+    echo "venv: $venv has no usable python (3.10-3.13); rebuilding"
+    rm -rf "$venv"
+  fi
   mkdir -p "$(dirname "$venv")"
   if command -v uv >/dev/null; then
     uv python install 3.13
