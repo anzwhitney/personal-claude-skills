@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""One-time (or occasional) YouTube Music browser auth setup.
+"""One-time (or occasional) auth setup for playlist writes.
+
+Reads need no auth. Playlist writes go through the YouTube Data API with a
+Google OAuth refresh token (--google, --verify-google, --print-env; see
+references/ytmusicapi-guide.md, "Google OAuth for playlist writes"). The
+browser-cookie flow below remains, temporarily, for YTM_WRITER=browser.
+
+Browser auth:
 
 Wraps `ytmusicapi.setup()`, which walks the user through pasting request
 headers copied from music.youtube.com in their browser's dev tools, and
@@ -8,7 +15,10 @@ repo). Auth is account-level, so every playlist skill built on top of this
 one shares the same auth file.
 
 Usage:
-    python3 setup_auth.py                       # reuse existing auth if it still works
+    python3 setup_auth.py --google CLIENT_SECRET.json   # Data API consent (opens a browser)
+    python3 setup_auth.py --verify-google                # check the saved token (2 quota units)
+    python3 setup_auth.py --print-env                    # one line for a cloud environment's env vars
+    python3 setup_auth.py                       # reuse existing browser auth if it still works
     python3 setup_auth.py --force                # redo the browser-header capture (interactive paste)
     python3 setup_auth.py --headers-file PATH     # read pasted headers from a file instead of stdin
 
@@ -91,8 +101,89 @@ def verify(auth_path: str) -> bool:
     return True
 
 
+def _write_private(path, text: str) -> None:
+    """Write text to path readable only by its owner (0600)."""
+    import os
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
+def google_consent(client_secret_path: str) -> int:
+    """Run the OAuth consent in a browser and save the refresh token."""
+    import youtube_api
+
+    try:
+        from google_auth_oauthlib.flow import InstalledAppFlow
+    except ImportError:
+        print("google-auth-oauthlib isn't installed. It's needed only for this one-time consent:\n"
+              "  <venv>/bin/python3 -m pip install -r requirements-setup.txt\n"
+              "  (or: uv pip install --python <venv python> -r requirements-setup.txt)", file=sys.stderr)
+        return 1
+    flow = InstalledAppFlow.from_client_secrets_file(client_secret_path, youtube_api.SCOPES)
+    print("Opening a browser for Google consent. Sign in to the account that has YouTube Music, and if "
+          "asked to choose a channel, pick the one YouTube Music uses. An 'unverified app' warning is "
+          "expected for your own app: Advanced -> Go to <app>.")
+    credentials = flow.run_local_server(port=0, access_type="offline", prompt="consent")
+    info = youtube_api.authorized_user_info(credentials)
+    if not info.get("refresh_token"):
+        print("Google returned no refresh token; revoke the app at myaccount.google.com/permissions "
+              "and run this again.", file=sys.stderr)
+        return 1
+    path = youtube_api.credentials_file()
+    _write_private(path, json.dumps(info, indent=2) + "\n")
+    print(f"Saved Data API credentials to {path} (mode 0600).")
+    return verify_google()
+
+
+def verify_google() -> int:
+    """Two cheap calls (2 units): the channel, and the first page of its playlists."""
+    import youtube_api
+
+    try:
+        writer = youtube_api.DataApiWriter.from_credentials()
+        channel = writer.channel_title()
+        playlists = writer.list_my_playlists(max_pages=1)
+    except (youtube_api.CredentialsError, youtube_api.DataApiError, youtube_api.QuotaExceeded) as exc:
+        print(f"Data API check failed: {exc}", file=sys.stderr)
+        return 1
+    if channel is None:
+        print("Data API check: this account has no YouTube channel, which creating playlists needs. "
+              "Create one at youtube.com (or re-consent and pick the brand-account channel).", file=sys.stderr)
+        return 1
+    print(f"Data API check OK: channel {channel!r}, {len(playlists)} playlist(s) on the first page.")
+    return 0
+
+
+def print_env() -> int:
+    """Print the credentials as one env-var line, for a cloud environment."""
+    import youtube_api
+
+    try:
+        info = youtube_api.load_credentials_info(env={})
+    except youtube_api.CredentialsError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print("Warning: this line is a credential for your real Google account's YouTube "
+          "(manage playlists, videos, comments, subscriptions; not Gmail or Drive). Paste it only "
+          "into a personal cloud environment's environment variables. Revoke at "
+          "myaccount.google.com/permissions.", file=sys.stderr)
+    print(f"{youtube_api.CREDENTIALS_ENV}={json.dumps(info, separators=(',', ':'))}")
+    return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--google", metavar="CLIENT_SECRET_JSON",
+                        help="run Google OAuth consent with this Desktop OAuth client file and save the "
+                        "Data API refresh token (needs requirements-setup.txt)")
+    parser.add_argument("--verify-google", action="store_true",
+                        help="check the saved Data API credentials (2 quota units)")
+    parser.add_argument("--print-env", action="store_true",
+                        help="print the Data API credentials as one YTM_GOOGLE_OAUTH_JSON=... line")
     parser.add_argument("--force", action="store_true", help="redo browser-header capture even if a working auth file exists")
     parser.add_argument(
         "--headers-file",
@@ -101,6 +192,13 @@ def main() -> int:
         "(avoids the terminal's per-line paste limit; see module docstring)",
     )
     args = parser.parse_args()
+
+    if args.google:
+        return google_consent(args.google)
+    if args.verify_google:
+        return verify_google()
+    if args.print_env:
+        return print_env()
 
     ensure_state_dir()
     print(f"State dir: {STATE_DIR}")
