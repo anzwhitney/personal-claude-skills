@@ -56,6 +56,11 @@ unauthenticated reads lack: `setVideoId` (it comes back `None`) and the account'
 playlists (`get_library_playlists`), so live edits and `--list-playlists` go through the
 writer (`ytm.get_writer()`), which needs the auth below.
 
+A **private** playlist can't be read at all this way: `--show`, `--sync`, `--finalize` and
+`--check-availability` on one stop with "can't read playlist … without logging in". Keep the
+skill's playlists unlisted (the default `privacy_status`); locally, `YTM_READ_AUTH=browser`
+reads a private one.
+
 ## Auth for writes (browser-headers method)
 
 `ytmusicapi.setup(filepath=...)` (wrapped by `scripts/setup_auth.py`) prompts the user to

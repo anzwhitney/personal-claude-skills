@@ -68,6 +68,14 @@ class ReaderTest(unittest.TestCase):
             reader = ytm.get_reader()
         self.assertEqual(reader.auth_type.name, "UNAUTHORIZED")
 
+    def test_unreadable_playlist_raises_a_clear_error(self):
+        from ytmusicapi import YTMusic
+
+        with mock.patch.dict(os.environ, {"YTM_READ_AUTH": ""}), \
+             mock.patch.object(YTMusic, "get_playlist", side_effect=KeyError("contents")):
+            with self.assertRaisesRegex(ytm.PlaylistUnreadable, "private or doesn't exist"):
+                ytm.get_reader().get_playlist("PLxxxxxxxx")
+
     def test_writer_without_credentials_says_how_to_fix(self):
         with mock.patch.object(ytm, "AUTH_FILE", Path("/nonexistent/browser.json")):
             with self.assertRaisesRegex(FileNotFoundError, "setup_auth.py"):
