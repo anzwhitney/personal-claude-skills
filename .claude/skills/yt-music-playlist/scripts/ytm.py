@@ -65,7 +65,36 @@ def get_reader():
 
     if os.environ.get("YTM_READ_AUTH") == "browser" and AUTH_FILE.exists():
         return YTMusic(str(AUTH_FILE))
-    return YTMusic()
+    return _reader_class()()
+
+
+class PlaylistUnreadable(LookupError):
+    """A playlist that an unauthenticated read can't see."""
+
+
+_READER_CLASS = None
+
+
+def _reader_class():
+    """YTMusic whose get_playlist says plainly when a playlist can't be read
+    without logging in, instead of ytmusicapi's KeyError from an empty page.
+    YouTube Music serves anonymous reads only public and unlisted playlists."""
+    global _READER_CLASS
+    if _READER_CLASS is None:
+        from ytmusicapi import YTMusic
+
+        class Reader(YTMusic):
+            def get_playlist(self, playlistId, *args, **kwargs):  # noqa: N803 - ytmusicapi's name
+                try:
+                    return super().get_playlist(playlistId, *args, **kwargs)
+                except KeyError:
+                    raise PlaylistUnreadable(
+                        f"can't read playlist {playlistId} without logging in: it's private or doesn't "
+                        "exist. Reads are unauthenticated, so they see only public and unlisted "
+                        "playlists; make it unlisted (or, locally, set YTM_READ_AUTH=browser).") from None
+
+        _READER_CLASS = Reader
+    return _READER_CLASS
 
 
 # Back-compat alias: every read is unauthenticated now.

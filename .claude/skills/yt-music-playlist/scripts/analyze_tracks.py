@@ -53,7 +53,7 @@ from audio import (
     summary_columns,
     transition,
 )
-from ytm import VIDEO_ID_RE, entry_label, get_reader, parse_args_with_video_ids, resolve_entry
+from ytm import VIDEO_ID_RE, PlaylistUnreadable, entry_label, get_reader, parse_args_with_video_ids, resolve_entry
 
 
 def resolve_items(client, entries: list) -> list[dict]:
@@ -217,4 +217,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except PlaylistUnreadable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)

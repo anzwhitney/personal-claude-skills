@@ -96,6 +96,7 @@ from ytm import (
     UsedTracks,
     format_mmss,
     get_reader,
+    PlaylistUnreadable,
     get_used_tracks,
     get_writer,
     is_likely_vocal_title,
@@ -1017,4 +1018,8 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except PlaylistUnreadable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(2)
