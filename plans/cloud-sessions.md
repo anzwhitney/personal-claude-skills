@@ -741,10 +741,44 @@ Local checks are listed per branch (C1, C2, C3, C4, C5).
 - Optional: move `candidate_playlists` into the data repo; add a single-repo SessionStart hook
   if preflight latency annoys.
 
-## Remaining open questions (blocking; recommendations)
+## Resolved questions
 
-1. **Data repo name.** It's a code default (`YTM_DATA_REPO_NAME` overrides it). *Recommend:*
-   `anzwhitney/personal-playlist-data`, private.
-2. **Data commits straight to the data repo's default branch** from local and cloud sessions,
-   instead of per-session branches that need merging? *Recommend:* yes. Otherwise the next
-   session reads stale exclude lists and could reuse tracks.
+1. Data repo name: `anzwhitney/personal-playlist-data` (env `YTM_DATA_REPO_NAME` overrides).
+2. Data commits go straight to the data repo's default branch.
+
+## Implementation deviations (recorded while implementing)
+
+- Writer interface gained `add_all`/`delete_all`; `delete` takes the item dict. The browser
+  fallback keeps batch adds and full-replace syncs (`diff_sync=False`) and skips order
+  verification, because its reads lag its writes.
+- The LCS diff lives in its own module, `scripts/sync_ops.py`.
+- The Data API base is `https://www.googleapis.com/youtube/v3`, so preflight probes
+  `www.googleapis.com`, not `youtube.googleapis.com`.
+- setup.sh accepts any existing Python 3.10-3.13 venv (the user's is 3.11) instead of rebuilding
+  anything that isn't 3.13, and falls back to `python3.1x -m venv` without uv.
+- Preflight's token clone (F1) uses a git credential helper that reads `YTM_DATA_REPO_TOKEN`
+  from the env, so no secret is written to `.git/config`; owner override `YTM_DATA_REPO_OWNER`.
+- Preview features also drop `voice_segments` (timestamps in a 30 s excerpt are meaningless).
+- The cloud refusal applies only when the exclude lists would come from a protocol's legacy
+  `exclude_dir`; an explicit `--exclude-dir` is allowed.
+
+## User steps, in order
+
+1. **Google Cloud OAuth client** (once, browser): follow `ytmusicapi-guide.md`, "Google OAuth
+   for playlist writes": create a project, enable YouTube Data API v3, configure the consent
+   screen as External and **publish to production**, create a Desktop OAuth client, download
+   its JSON.
+2. **Venv deps** (local): `~/.local/share/yt-music-playlist/venv/bin/pip install -r
+   requirements.txt -r requirements-setup.txt` (adds google-auth, google-auth-oauthlib), or
+   `bash .claude/skills/yt-music-playlist/scripts/cloud/setup.sh`.
+3. **Consent** (local): `$PY scripts/setup_auth.py --google CLIENT_SECRET.json`, then
+   `--verify-google`, then `--print-env` for the cloud env var.
+4. **Data repo**: the commands in `references/data-repo.md` "Setup" (gh repo create, clone to
+   `~/personal-playlist-data`, `import_local_data.py --dry-run` then for real, commit, push,
+   install the Claude GitHub App on it).
+5. **After merge**: run `./install.sh` from the main checkout (`~/personal-claude-skills`), since
+   skills moved to `.claude/skills/` and the `~/.claude/skills` symlinks must be repointed.
+   Don't run it from a worktree.
+6. **Cloud environment**: the "Manual / UI steps" above (`references/cloud.md` has the same).
+7. **Verification**: X1-X6 above, plus a local ketamine `--dry-run` showing
+   `exclude lists: ... (data repo)`.
