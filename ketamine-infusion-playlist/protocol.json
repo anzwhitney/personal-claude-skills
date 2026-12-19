@@ -24,6 +24,7 @@
     "max_tempo_ratio": null,
     "arc_metric": "arousal",
     "arc_tolerance": 1.0,
-    "arc_min_correlation": 0.3
+    "arc_min_correlation": 0.3,
+    "arc_exclude_styles": ["Field Recording"]
   }
 }

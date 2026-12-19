@@ -97,6 +97,11 @@ check off):
   - `falling` is the mirror image.
   - The trend test deliberately tolerates dips. Hand-curated Builds typically settle for a few
     tracks before climbing.
+- `arc_exclude_styles` (`[]`): style substrings (case-insensitive, e.g. `"Field Recording"`).
+  A track whose top two styles (the ones the timeline shows) contain one is left out of both
+  arc checks, with one advisory per segment naming the skipped tracks. Field recordings'
+  arousal scores are noise: a leaves-underfoot opener scored 4.6, above the strings after it,
+  and sank the trend of a Build that climbed 3.7 → 4.6.
 - `playback_normalization_lufs` (-14): see above.
 
 Every audio issue is **advisory**, never blocking, and so is an "audio unanalyzed" track
