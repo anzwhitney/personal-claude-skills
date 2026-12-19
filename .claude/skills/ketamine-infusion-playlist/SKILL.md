@@ -125,6 +125,11 @@ feature cache, but can't analyze new ones.
    `{"query": "Artist - Title", "videoId": "..."}` in the plan.
 
    **Use the audio analysis while curating**, since the protocol cares how tracks *feel*:
+   - `$PY $YTM/scripts/analyze_tracks.py --library --protocol $KTM/protocol.json` lists the
+     tracks that are already fully analysed and unused. **In a cloud session, pick from these
+     first**: new tracks there usually get only a 30-second preview analysis, which can't check
+     how a track opens and can miss a voice. New tracks are still allowed; when you show the
+     timeline, name the ones marked `(preview)`.
    - `$PY $YTM/scripts/analyze_tracks.py "Artist - Title" ...` shows voice%, arousal
      (energy, 1-9), relaxed, loudness, start>end level, bpm, key and styles for candidates.
    - **Build** should climb in arousal across its ~26 minutes, gradually and without big steps.

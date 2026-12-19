@@ -35,6 +35,9 @@ requests: uncached tracks cost ~15-30s each.
   relaxed, loudness, start>end level, bpm, Camelot key, top styles.
 - `--similar-to "Artist - Title" CANDIDATES...` ranks candidates by how alike they sound.
 - `--plan plan.json --transitions` reports loudness, energy, tempo and key changes at each join.
+- `--library [--protocol P]` lists tracks that are already fully analysed and not used yet. In a
+  cloud session start there: YouTube usually blocks full downloads, so new tracks only get a
+  30-second preview analysis.
 - The voice score is unreliable (texture reads as voice). After the user listens to a flagged
   track, record their verdict with `--mark-voice salient|ok TRACK...`; it overrides the score
   in every later dry-run.
