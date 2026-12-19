@@ -59,6 +59,11 @@ to the track's **30-second Deezer preview**:
 - `YTM_AUDIO_PREVIEW_FALLBACK=0` turns the fallback off; `YTM_FORCE_PREVIEW=1` skips yt-dlp
   (for testing). Cloud sessions need `api.deezer.com` and `*.dzcdn.net` allowed (`cloud.md`).
 
+**The analysed library:** `analyze_tracks.py --library --protocol P` lists every track that has
+a full analysis and isn't used by a finalized playlist or banned, by rising arousal, with its
+length and videoId. They need no download, so all checks work on them in any session. It also
+counts them per segment by `arousal_range`; that's rough, since segments' ranges overlap.
+
 **Features and what they're good for:**
 
 | Feature | Meaning | Use |

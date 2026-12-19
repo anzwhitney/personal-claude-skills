@@ -193,6 +193,15 @@ def _store(video_id: str, features: dict[str, Any], vectors: dict[str, Any]) -> 
     _save_per_line(EMBEDDINGS_CACHE_FILE, embs)
 
 
+def set_labels(labels: dict[str, str]) -> None:
+    """Fill in "Artist - Title" labels on cached features."""
+    cache = load_features_cache()
+    for video_id, label in labels.items():
+        if video_id in cache:
+            cache[video_id]["label"] = label
+    _save_per_line(FEATURES_CACHE_FILE, cache)
+
+
 def load_voice_verdicts() -> dict[str, dict[str, str]]:
     return _load_json(VOICE_VERDICTS_FILE)
 
