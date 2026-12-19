@@ -52,43 +52,56 @@ invokes this skill's `build_playlist.py` with it.
    through capturing browser headers if none exists yet or the existing ones are stale.
 
 2. **Curate.** Propose candidate tracks (as "Artist - Title" strings), honoring whatever
-   protocol is in play (if any) plus the user's stated preferences. If a query's version is
-   ambiguous (edits/remixes/features share a title) or you want to sanity-check a track before
-   committing it, audition candidates with `scripts/search_tracks.py -n 5 "Artist - Title"`
-   rather than guessing from the top search hit. Write the plan to a JSON file, e.g.
-   `/tmp/plan.json`. If the request involves how tracks sound, check candidates with
-   `scripts/analyze_tracks.py` (above) before committing them to the plan:
+   protocol is in play (if any) plus the user's stated preferences. Use the exact artist and
+   title, not extra words: resolution is verified against them (see "Track resolution" in
+   `references/ytmusicapi-guide.md`). To audition versions, run
+   `scripts/search_tracks.py -n 5 "Artist - Title"`. It ranks candidates by match and gives
+   each a verdict and videoId; add `--deep` to list every release carrying the title. Pin the
+   one you mean as `{"query": "Artist - Title", "videoId": "..."}` in the plan. Write the
+   plan to a JSON file, e.g. `/tmp/plan.json`. If the request involves how tracks sound, check
+   candidates with `scripts/analyze_tracks.py` (above) before committing them to the plan:
 
    ```json
    {
      "title": "My Playlist — <today's date>",
      "phases": [
-       {"name": "Segment 1", "tracks": ["Artist - Title", "..."]}
+       {"name": "Segment 1", "tracks": [
+         "Artist - Title",
+         {"query": "Artist - Title", "videoId": "DUsUQCrXYYY"},
+         {"query": "Artist - Title", "album": "Album", "duration": "4:39"}
+       ]}
      ],
      "vocal_ok": ["Artist - Title"]
    }
    ```
 
    A protocol-less playlist can use a single unnamed segment, e.g. `{"name": "Tracks", "tracks": [...]}`.
-   `vocal_ok` is optional — a list of queries to manually clear if the vocal policy (if any)
-   flags a verified false positive.
+   A track entry is a plain string, or an object that pins a `videoId` or adds `album` and
+   `duration` hints. `vocal_ok` is optional — a list of queries (or videoIds) to manually
+   clear if the vocal policy (if any) flags a verified false positive.
 
 3. **Dry-run.** Run `scripts/build_playlist.py [--protocol PATH] --plan /tmp/plan.json
-   --dry-run`. It resolves every track via ytmusicapi search and flags any protocol violations
-   (timing, diversity, vocals), then prints a full timeline with cumulative start times. Nothing
-   is created yet. If a protocol's vocal policy is active, pass `--no-lyrics-check` for a faster
+   --dry-run`. It resolves every track, checks the result against its query and flags any
+   protocol violations (timing, diversity, vocals). It then prints a full timeline with
+   cumulative start times and each track's videoId. Nothing is created yet. A **MISMATCH**
+   (the resolved artist or title isn't what the query asked for) is blocking. Fix the query,
+   pick the right candidate from the issue or `search_tracks.py` and pin its `videoId`, or
+   pin a track deliberately to accept it. "approximate match" and "resolution note" lines
+   (e.g. equally good versions of different lengths) are advisory: read them, and pin when
+   the version matters. If a protocol's vocal policy is active, pass `--no-lyrics-check` for a faster
    timing-only iteration pass (the title heuristic still runs; network lyrics lookups are
    cached across runs). If the protocol has an `audio_policy`, the timeline also shows audio
    columns and advisory energy, transition and voice warnings; `--no-audio-check` skips them.
 
-4. **Iterate.** If there are blocking issues (not-found, a protocol violation) or the timeline
+4. **Iterate.** If there are blocking issues (not-found, mismatch, duplicate, a protocol violation) or the timeline
    doesn't look right, revise the plan file and re-run step 3. Show the user the timeline before
    creating anything.
 
 5. **Create.** Once the user approves, run the same command without `--dry-run`. This creates
    the playlist (privacy/title/description from the protocol, or generic defaults without one)
-   and adds the resolved tracks in order. Report the playlist URL and final timeline back to the
-   user.
+   and adds the resolved tracks in order. It then writes each verified track's `videoId` into
+   the plan file, so later dry-runs and syncs use exactly these tracks. Report the playlist URL
+   and final timeline back to the user.
 
 6. **Review.** The user listens. If they want to inspect the live playlist's current contents
    (including `setVideoId`, needed for editing), run `scripts/build_playlist.py --show
@@ -97,7 +110,8 @@ invokes this skill's `build_playlist.py` with it.
 7. **Sync edits.** If the user wants changes, edit the plan file and run
    `scripts/build_playlist.py [--protocol PATH] --sync PLAYLIST_ID --plan plan.json --dry-run`
    to preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
-   (full remove-and-re-add in plan order). Repeat steps 6-7 as needed.
+   (full remove-and-re-add in plan order). Pinned entries resolve to the same tracks, so only
+   the entries you changed are re-searched. Repeat steps 6-7 as needed.
 
 ## Optional: avoid reusing tracks across playlists
 
@@ -132,7 +146,8 @@ from either source:
   playlist. Do not finalize on the user's behalf just because a create or sync succeeded.
 
 References (read only the one the task needs):
-- `references/ytmusicapi-guide.md`: install, auth, API call shapes and gotchas, unavailable tracks.
+- `references/ytmusicapi-guide.md`: install, auth, API call shapes and gotchas, track
+  resolution and pinning, unavailable tracks.
 - `references/protocol-config.md`: the `--protocol` config schema.
 - `references/exclude-lists.md`: no-reuse tracking with `--exclude-dir`.
 - `references/vocal-detection.md`: how the lyrics and title checks work, and their limits.

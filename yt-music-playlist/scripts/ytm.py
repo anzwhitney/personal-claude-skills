@@ -14,9 +14,12 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
+
+from match import ambiguity_note, artist_match, match_track, parse_duration, parse_query, rank_candidates
 
 STATE_DIR = Path.home() / ".local" / "share" / "yt-music-playlist"
 AUTH_FILE = STATE_DIR / "browser.json"
@@ -350,46 +353,244 @@ def is_likely_vocal_title(track: dict[str, Any]) -> bool:
     return track.get("matched_filter") == "videos"
 
 
-def resolve_candidates(client, query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """Resolve a free-text 'Artist - Title' query to up to `limit` candidate
-    tracks, for disambiguating between versions/edits/covers before
-    committing a query to a plan (search results are fuzzy and the top hit
-    isn't always the intended one -- see search_tracks.py -n).
+# --- Track resolution ---
+# Search results are fuzzy and their order shuffles between calls, so never
+# trust the top hit: score every candidate with match.py and escalate (songs
+# search -> videos search -> the artist's album tracklists) until one
+# verifiably matches. Plans can pin a videoId to make a choice deterministic.
+# See references/ytmusicapi-guide.md "Track resolution".
+CATALOG_CACHE_FILE = STATE_DIR / "catalog-cache.json"
+CATALOG_TTL_SECONDS = 7 * 24 * 3600
+VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+PLAN_ENTRY_KEYS = {"query", "videoId", "album", "duration", "note"}
 
-    Tries the "songs" filter first, falls back to "videos" only if that comes
-    up completely empty (some tracks are only catalogued as videos on
-    YouTube Music). De-duplicates by videoId.
+
+def normalize_entry(entry: str | dict[str, Any]) -> dict[str, Any]:
+    """A plan track entry, as {"query", "videoId", "album", "duration"}.
+
+    Plain "Artist - Title" strings stay supported. An object may pin an exact
+    track with "videoId" (the query is then only checked, not searched) and/or
+    give "album"/"duration" ("m:ss" or seconds) hints for an unpinned search.
     """
-    candidates: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for filt in ("songs", "videos"):
+    if isinstance(entry, str):
+        return {"query": entry, "videoId": None, "album": None, "duration": None}
+    if not isinstance(entry, dict):
+        raise ValueError(f"plan track entry must be a string or object, got {entry!r}")
+    unknown = set(entry) - PLAN_ENTRY_KEYS
+    if unknown:
+        raise ValueError(f"unknown key(s) {sorted(unknown)} in plan track entry {entry!r}")
+    if not entry.get("query") and not entry.get("videoId"):
+        raise ValueError(f"plan track entry needs a \"query\" or a \"videoId\": {entry!r}")
+    return {"query": entry.get("query"), "videoId": entry.get("videoId"), "album": entry.get("album"),
+            "duration": parse_duration(entry.get("duration"))}
+
+
+def entry_label(entry: str | dict[str, Any]) -> str:
+    e = normalize_entry(entry)
+    return e["query"] or e["videoId"]
+
+
+def _candidate(query: str | None, r: dict[str, Any], source: str, album: str | None = None) -> dict[str, Any]:
+    artists = [a["name"] for a in r.get("artists") or [] if a.get("name")]
+    alb = r.get("album")
+    if isinstance(alb, dict):
+        alb = alb.get("name")
+    dur = r.get("duration_seconds")
+    if dur is None and (r.get("duration") or r.get("length")):
         try:
-            results = client.search(query, filter=filt, limit=limit)
+            dur = parse_duration(r.get("duration") or r.get("length"))
+        except ValueError:
+            dur = None
+    return {
+        "query": query,
+        "videoId": r.get("videoId"),
+        "title": r.get("title"),
+        "artist": artists[0] if artists else "Unknown",
+        "artists": artists,
+        "album": alb or album,
+        "duration_seconds": dur,
+        "matched_filter": source,
+    }
+
+
+def _search(client, query: str, filt: str) -> list[dict[str, Any]]:
+    # ytmusicapi returns a full page (~20) regardless of a small limit, and
+    # the right track is often not first -- so keep them all.
+    try:
+        results = client.search(query, filter=filt, limit=20)
+    except Exception:  # noqa: BLE001
+        return []
+    return [_candidate(query, r, filt) for r in results if r.get("videoId")]
+
+
+def _load_catalog_cache() -> dict[str, Any]:
+    try:
+        return json.loads(CATALOG_CACHE_FILE.read_text())
+    except (FileNotFoundError, ValueError):
+        return {"artists": {}, "albums": {}}
+
+
+def _save_catalog_cache(cache: dict[str, Any]) -> None:
+    ensure_state_dir()
+    CATALOG_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False) + "\n")
+
+
+def _find_artist_ids(client, artist: str) -> list[str]:
+    try:
+        results = client.search(artist, filter="artists", limit=5)
+    except Exception:  # noqa: BLE001
+        return []
+    return [r["browseId"] for r in results
+            if r.get("browseId") and artist_match(artist, [r.get("artist") or ""])[0] in ("primary", "close")]
+
+
+def catalog_candidates(client, query: str) -> list[dict[str, Any]]:
+    """Every track on the query artist's albums and singles (all artists whose
+    name matches, e.g. two "Max Cooper" channels). Slow on first use for a
+    big catalog (~100 releases, a few seconds in parallel); release lists are
+    cached for a week and album tracklists indefinitely in CATALOG_CACHE_FILE."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    q_artist, _ = parse_query(query)
+    if not q_artist:
+        return []
+    cache = _load_catalog_cache()
+    now = time.time()
+    release_ids: list[str] = []
+    for artist_id in _find_artist_ids(client, q_artist):
+        cached = cache["artists"].get(artist_id)
+        if cached and now - cached["fetched"] < CATALOG_TTL_SECONDS:
+            release_ids += cached["releases"]
+            continue
+        try:
+            art = client.get_artist(artist_id)
+            releases: list[dict] = []
+            for key in ("albums", "singles"):
+                sec = art.get(key) or {}
+                if sec.get("params") and sec.get("browseId"):
+                    releases += client.get_artist_albums(sec["browseId"], sec["params"], limit=None)
+                else:
+                    releases += sec.get("results") or []
         except Exception:  # noqa: BLE001
-            results = []
-        for r in results:
-            vid = r.get("videoId")
-            if not vid or vid in seen:
-                continue
-            seen.add(vid)
-            artists = r.get("artists") or []
-            candidates.append({
-                "query": query,
-                "videoId": vid,
-                "title": r.get("title"),
-                "artist": artists[0]["name"] if artists else "Unknown",
-                "duration_seconds": r.get("duration_seconds"),
-                "matched_filter": filt,
-            })
-        if candidates:
-            break
-    return candidates[:limit]
+            continue
+        ids = [r["browseId"] for r in releases if r.get("browseId")]
+        cache["artists"][artist_id] = {"fetched": now, "releases": ids}
+        release_ids += ids
+
+    missing = [b for b in dict.fromkeys(release_ids) if b not in cache["albums"]]
+
+    def fetch(browse_id: str):
+        try:
+            album = client.get_album(browse_id)
+        except Exception:  # noqa: BLE001
+            return browse_id, None
+        return browse_id, {"title": album.get("title"), "tracks": [
+            {"videoId": t.get("videoId"), "title": t.get("title"),
+             "artists": [{"name": a.get("name")} for a in t.get("artists") or []],
+             "duration_seconds": t.get("duration_seconds")}
+            for t in album.get("tracks") or [] if t.get("videoId")]}
+
+    if missing:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for browse_id, data in pool.map(fetch, missing):
+                if data is not None:
+                    cache["albums"][browse_id] = data
+    if missing or release_ids:
+        _save_catalog_cache(cache)
+
+    out: list[dict[str, Any]] = []
+    for browse_id in dict.fromkeys(release_ids):
+        album = cache["albums"].get(browse_id)
+        for t in (album or {}).get("tracks", []):
+            out.append(_candidate(query, t, "catalog", album=album.get("title")))
+    return out
 
 
-def resolve_track(client, query: str) -> dict[str, Any] | None:
-    """Resolve a free-text 'Artist - Title' query to its single best-match track."""
-    candidates = resolve_candidates(client, query, limit=1)
-    return candidates[0] if candidates else None
+def lookup_video(client, video_id: str) -> dict[str, Any] | None:
+    """Metadata (title, artists, album, length) for one videoId."""
+    try:
+        tracks = client.get_watch_playlist(videoId=video_id, limit=1).get("tracks") or []
+    except Exception:  # noqa: BLE001
+        return None
+    track = next((t for t in tracks if t.get("videoId") == video_id), None)
+    if track is None:
+        return None
+    cand = _candidate(None, track, "pinned")
+    if track.get("videoType") and track["videoType"] != "MUSIC_VIDEO_TYPE_ATV":
+        cand["video_type"] = "video"
+    return cand
+
+
+def resolve_candidates(client, query: str, limit: int = 5, album: str | None = None,
+                       duration: int | None = None, deep: bool = False) -> list[dict[str, Any]]:
+    """Ranked candidates for an "Artist - Title" query, best first, each with a
+    "match" verdict (see match.py).
+
+    Searches "songs"; if nothing there verifiably matches (status "ok"), adds
+    the artist's catalog (album tracklists), then "videos" results (some
+    tracks are only catalogued as videos). deep=True
+    always includes the catalog, e.g. to audition every release of a title.
+    De-duplicated by videoId.
+    """
+    pool: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def add(cands: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for c in cands:
+            if c["videoId"] not in seen:
+                seen.add(c["videoId"])
+                pool.append(c)
+        return rank_candidates(query, pool, album, duration)
+
+    def verified() -> bool:
+        return bool(ranked) and ranked[0]["match"]["status"] == "ok"
+
+    ranked = add(_search(client, query, "songs"))
+    if deep or not verified():
+        ranked = add(catalog_candidates(client, query))
+    if not verified():
+        ranked = add(_search(client, query, "videos"))
+    return ranked[:limit] if limit else ranked
+
+
+def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
+    """Resolve one plan entry to a track dict with a "match" verdict.
+
+    match["status"]: "ok" | "close" | "mismatch" | "pinned" (an explicit
+    videoId -- trusted, but any disagreement with the query is noted).
+    match["notes"] can include an ambiguity warning when equally good
+    versions of different lengths exist. None if nothing was found at all.
+    """
+    e = normalize_entry(entry)
+    if e["videoId"]:
+        track = lookup_video(client, e["videoId"])
+        if track is None:
+            return None
+        track["query"] = e["query"]
+        verdict = match_track(e["query"], track, e["album"], e["duration"]) if e["query"] else None
+        notes = []
+        if verdict and verdict["status"] != "ok":
+            notes = [f"pinned despite: {p}" for p in verdict["problems"]] + verdict["notes"]
+        track["match"] = {"status": "pinned", "score": None, "problems": [], "notes": notes}
+        return track
+
+    ranked = resolve_candidates(client, e["query"], limit=0, album=e["album"], duration=e["duration"])
+    if not ranked:
+        return None
+    best = ranked[0]
+    note = ambiguity_note(ranked)
+    if note:
+        best["match"]["notes"].append(note)
+    best["alternatives"] = [
+        {k: c.get(k) for k in ("videoId", "artist", "title", "album", "duration_seconds")} | {"status": c["match"]["status"]}
+        for c in ranked[1:4]
+    ]
+    return best
+
+
+def resolve_track(client, query: str | dict[str, Any]) -> dict[str, Any] | None:
+    """Back-compat alias of resolve_entry()."""
+    return resolve_entry(client, query)
 
 
 def format_mmss(seconds: int) -> str:

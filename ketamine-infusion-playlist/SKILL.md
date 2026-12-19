@@ -90,11 +90,13 @@ feature cache, but can't analyze new ones.
 4. **Curate.** Propose candidate tracks for each phase (as "Artist - Title" strings), honoring
    the phase-template's character descriptions, `curation-notes.md`, the diversity rule (prefer
    non-consecutive artists; cap ~2-3 tracks per artist per playlist, except the
-   Max-Cooper-heavy Peak), and the instrumental-only hard rule above. If a query's version is
-   ambiguous (edits/remixes/features share a title) or you want to sanity-check the vocal
-   status of a track before committing it, audition candidates with
-   `$PY $(dirname $ENGINE)/search_tracks.py -n 5 "Artist - Title"` rather than guessing from the
-   top search hit.
+   Max-Cooper-heavy Peak), and the instrumental-only hard rule above. Write queries as the exact
+   artist and title, without album words: every resolution is checked against them. To pick
+   between versions (album vs compilation, edit, live), or to sanity-check a track's vocal
+   status before committing it, audition candidates with
+   `$PY $(dirname $ENGINE)/search_tracks.py -n 5 "Artist - Title"` (add `--deep` to list every
+   release carrying the title). Pin the one you want as
+   `{"query": "Artist - Title", "videoId": "..."}` in the plan.
 
    **Use the audio analysis while curating**, since the protocol cares how tracks *feel*:
    - `$PY $(dirname $ENGINE)/analyze_tracks.py "Artist - Title" ...` shows voice%, arousal
@@ -118,7 +120,7 @@ feature cache, but can't analyze new ones.
    {
      "title": "Ketamine — <theme>",
      "phases": [
-       {"name": "Build", "tracks": ["Artist - Title", "..."]},
+       {"name": "Build", "tracks": ["Artist - Title", {"query": "Artist - Title", "videoId": "..."}]},
        {"name": "Peak", "tracks": ["Max Cooper - ...", "..."]},
        {"name": "Wind-down", "tracks": ["Artist - Title", "..."]}
      ],
@@ -126,11 +128,15 @@ feature cache, but can't analyze new ones.
    }
    ```
 
-   `vocal_ok` is optional — a list of queries to manually clear if the automated vocal check
-   flags a verified false positive.
+   A track entry is a string or an object pinning a `videoId` (or giving `album`/`duration`
+   hints); see the shared skill's `references/ytmusicapi-guide.md`, "Track resolution".
+   `vocal_ok` is optional — a list of queries (or videoIds) to manually clear if the automated
+   vocal check flags a verified false positive.
 
 5. **Dry-run.** Run `$PY $ENGINE --protocol $KTM/protocol.json --plan /tmp/ktm-plan.json
-   --dry-run`. It resolves every track via ytmusicapi search; drops any not
+   --dry-run`. It resolves every track and checks it against its query: a **MISMATCH** (wrong
+   artist or title, e.g. another track by the same artist) is blocking, and the issue lists
+   better candidates to pin. It drops any track not
    found or already used (by playlist or by the permanent track exclude-list); flags diversity,
    timing, and instrumental-rule issues (all per `protocol.json`); and prints a full timeline
    with cumulative start times. Nothing is created yet. The instrumental check makes real
@@ -142,14 +148,15 @@ feature cache, but can't analyze new ones.
    Treat the audio warnings as prompts to listen and weigh up, not hard rules. The mood models
    are coarse, and a deliberate contrast can be right.
 
-6. **Iterate.** If there are blocking issues (not-found, already-used, a track starting at/after
+6. **Iterate.** If there are blocking issues (not-found, mismatch, duplicate, already-used, a track starting at/after
    50:00, confirmed vocals, or total under 50:00) or the timeline doesn't look right, revise the
    plan file and re-run step 5. Resolve or consciously accept each audio advisory, and mention
    any accepted ones to the user when showing the timeline. Show the user the timeline before creating anything.
 
 7. **Create.** Once the user approves, run the same command without `--dry-run`. This creates
    an **unlisted** playlist titled per the plan's `title` (`protocol.json`'s `privacy_status`
-   controls visibility) and adds the resolved tracks in phase order. **It is deliberately NOT added
+   controls visibility) and adds the resolved tracks in phase order. It also pins each verified
+   track's `videoId` in the plan file, so later syncs keep exactly these tracks. **It is deliberately NOT added
    to the exclude-list yet** — a successful create doesn't mean the user is done, since they
    need to listen to it first. Report the playlist URL and final timeline back to the user, and
    tell them the next three steps.
