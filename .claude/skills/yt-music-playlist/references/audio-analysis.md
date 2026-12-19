@@ -59,6 +59,13 @@ to the track's **30-second Deezer preview**:
 - `YTM_AUDIO_PREVIEW_FALLBACK=0` turns the fallback off; `YTM_FORCE_PREVIEW=1` skips yt-dlp
   (for testing). Cloud sessions need `api.deezer.com` and `*.dzcdn.net` allowed (`cloud.md`).
 
+**The home queue:** a track that could only be previewed, or not analysed at all, is also
+recorded in the data repo's `audio-queue/` (`scripts/audio_queue.py`), so a machine at home can
+do the full analysis. `datarepo.sh save` sends it. To get tracks analysed ahead of time:
+`analyze_tracks.py --queue TRACK...`, or `--queue --pools --protocol P` for the protocol's
+candidate pools. Tracks already analysed or queued are skipped. `YTM_AUDIO_QUEUE=0` turns
+automatic queueing off; without a data repo nothing is queued.
+
 **The analysed library:** `analyze_tracks.py --library --protocol P` lists every track that has
 a full analysis and isn't used by a finalized playlist or banned, by rising arousal, with its
 length and videoId. They need no download, so all checks work on them in any session. It also

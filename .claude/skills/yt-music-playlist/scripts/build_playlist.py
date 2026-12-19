@@ -423,6 +423,7 @@ def _apply_audio_checks(
     arc runs against the protocol's per-segment "arc". Attaches each track's
     features as track["audio"] for the timeline. Never produces a blocking
     issue -- these are listening aids, not rules."""
+    import audio_queue
     from audio import FeatureSource, audio_unavailable_reason, is_preview, transition, voice_verdict
 
     all_tracks = [(phase, track) for phase in resolved_phases for track in phase["tracks"]]
@@ -445,6 +446,10 @@ def _apply_audio_checks(
         track["audio"] = feats
         if err:
             issues.append(f"[{phase['name']}] audio unanalyzed ({err}): {_label(track)}")
+
+    if audio_queue.added_count():
+        print(f"Queued {audio_queue.added_count()} track(s) for full analysis at home "
+              "(save the data repo so it gets there).", file=sys.stderr)
 
     last_track = all_tracks[-1][1]
     voice_frac = audio_policy.get("voice_flag_frac")
