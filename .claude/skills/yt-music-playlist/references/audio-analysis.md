@@ -41,6 +41,24 @@ The venv must be Python 3.13 or older (see `ytmusicapi-guide.md` "Install").
   `data-repo.md`);
 - YouTube intermittently answers a stream request with 403; `fetch_audio` retries with backoff.
 
+**Previews (when the full track can't be fetched):** yt-dlp is tried everywhere, cloud sessions
+included, but YouTube often asks datacenter IPs to "sign in to confirm you're not a bot" (not
+retried). After that or any other failed download, the analyzer prints the reason and falls back
+to the track's **30-second Deezer preview**:
+- it's matched by artist and title (the same check as track resolution) and a full length
+  within 5 s of the YouTube Music track's, so another version isn't analyzed in its place. A
+  bare videoId with no "Artist - Title" can't be matched, and stays unanalyzed;
+- features are stored with `source: "preview"`, marked `(preview)` in tables and timelines.
+  They come from 30 s mid-track, so every value is approximate. `loud_start`, `loud_end`,
+  `loud_contour` and `voice_segments` are left out: transitions involving a preview skip the
+  loudness check (`(preview: edges not checked)`) and voice flags carry no timestamps. Voice,
+  arousal, mood, tempo and key checks still apply;
+- they're cached like full analyses (so `datarepo.sh save` applies). A later `--refresh` on a
+  machine where yt-dlp works replaces them with full ones (`source: "full"`). The reverse never
+  happens: a refresh that can't fetch the full track keeps cached full features;
+- `YTM_AUDIO_PREVIEW_FALLBACK=0` turns the fallback off; `YTM_FORCE_PREVIEW=1` skips yt-dlp
+  (for testing). Cloud sessions need `api.deezer.com` and `*.dzcdn.net` allowed (`cloud.md`).
+
 **Features and what they're good for:**
 
 | Feature | Meaning | Use |

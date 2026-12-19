@@ -145,7 +145,8 @@ is untrue when you start, stop and ask.
   ~1,700–2,000 units. Full-replace sync can reach ~9,000/day, so diff sync is required.
 - `playlists.insert` needs the account to have a YouTube channel; with a brand account, pick
   that channel at consent.
-- yt-dlp from datacenter IPs: assume "Sign in to confirm you're not a bot". Deezer
+- yt-dlp from datacenter IPs: often "Sign in to confirm you're not a bot"; untested from
+  Anthropic's (→ X5). Deezer
   `api.deezer.com/search` returns `preview`, `isrc`, `duration`; preview URLs are signed and
   expire after ~15 min.
 
@@ -611,13 +612,13 @@ Acceptance (offline):
 
 ### C7 `cloud-audio-preview-fallback`
 
-Goal: uncached tracks still get analyzed in cloud, where yt-dlp is assumed blocked.
+Goal: uncached tracks still get analyzed in cloud when YouTube blocks yt-dlp.
 
 Files: `scripts/audio.py`, `scripts/build_playlist.py` (audio checks),
 `references/audio-analysis.md`, tests.
 
-1. `fetch_audio`: if `CLAUDE_CODE_REMOTE=true` or the error contains "Sign in to confirm" /
-   "not a bot", raise `BotCheckError` at once, without retries.
+1. `fetch_audio`: try yt-dlp in cloud too, honouring `SSL_CERT_FILE` (a proxy's CA). If the
+   error contains "Sign in to confirm" / "not a bot", raise `BotCheckError` without retries.
 2. `fetch_preview(label, duration_seconds)`: query
    `https://api.deezer.com/search?q=artist:"A" track:"T"`, falling back to a plain query; take
    the first result that passes `match.match_track` against the label **and** is within ±5 s
@@ -703,7 +704,10 @@ Cloud checks, first session (each has a fallback):
   `--finalize`; it shows in YTM; `datarepo.sh save` pushed to the data repo's default branch
   (fallback if rejected: push a branch and fast-forward locally). Then delete the throwaway in
   YTM and revert its exclude entry.
-- **X5 audio.** One uncached track: preview fallback works (C7).
+- **X5 audio.** `YTM_AUDIO_PREVIEW_FALLBACK=0 analyze_tracks.py` on 5-10 uncached tracks: how
+  many get a full analysis, and what reason do the rest give? Then without the variable: the
+  preview fallback works (C7). If full downloads are mostly blocked, build the home worker
+  (Follow-ups).
 - **X6 caching.** A second session reuses the setup-script snapshot (preflight reports venv
   OK in seconds). A session a week later: writes still work (production-mode token).
 
@@ -738,13 +742,59 @@ Local checks are listed per branch (C1, C2, C3, C4, C5).
 - After the C3/C4/X4 checks pass: delete the browser-cookie writer, `browser.json` handling,
   `setup_auth.py`'s header-paste flow, `YTM_READ_AUTH`, the `get_client` alias, the protocol's
   legacy `exclude_dir`, and the `~/.local/share/ketamine-playlist` fallback.
+- **Full-track analysis in cloud, if X5 shows yt-dlp is blocked: a home worker.** Edge and
+  transition checks need whole tracks, and the fix for a blocked IP is a home one. A cloud
+  session commits the videoIds it needs to a queue in the data repo; a background job on the
+  user's computer polls it, runs the existing analyzer there, and pushes the features back; the
+  session waits, then pulls. No new credential or open port; needs that computer awake (previews
+  otherwise). Considered instead:
+  - PO tokens (bgutil): its README says they don't get past IP-based login checks.
+  - Account cookies: a full Google credential in a plaintext env var, and yt-dlp warns the
+    account can be banned.
+  - A paid residential proxy: would have to be chained through the session's own proxy, which
+    reportedly allows only HTTPS on 443; adds cost and another credential.
+  - Remote Control: already works, with nothing to build, but the whole session runs at home.
 - Optional: move `candidate_playlists` into the data repo; add a single-repo SessionStart hook
   if preflight latency annoys.
 
-## Remaining open questions (blocking; recommendations)
+## Resolved questions
 
-1. **Data repo name.** It's a code default (`YTM_DATA_REPO_NAME` overrides it). *Recommend:*
-   `anzwhitney/personal-playlist-data`, private.
-2. **Data commits straight to the data repo's default branch** from local and cloud sessions,
-   instead of per-session branches that need merging? *Recommend:* yes. Otherwise the next
-   session reads stale exclude lists and could reuse tracks.
+1. Data repo name: `anzwhitney/personal-playlist-data` (env `YTM_DATA_REPO_NAME` overrides).
+2. Data commits go straight to the data repo's default branch.
+
+## Implementation deviations (recorded while implementing)
+
+- Writer interface gained `add_all`/`delete_all`; `delete` takes the item dict. The browser
+  fallback keeps batch adds and full-replace syncs (`diff_sync=False`) and skips order
+  verification, because its reads lag its writes.
+- The LCS diff lives in its own module, `scripts/sync_ops.py`.
+- The Data API base is `https://www.googleapis.com/youtube/v3`, so preflight probes
+  `www.googleapis.com`, not `youtube.googleapis.com`.
+- setup.sh accepts any existing Python 3.10-3.13 venv (the user's is 3.11) instead of rebuilding
+  anything that isn't 3.13, and falls back to `python3.1x -m venv` without uv.
+- Preflight's token clone (F1) uses a git credential helper that reads `YTM_DATA_REPO_TOKEN`
+  from the env, so no secret is written to `.git/config`; owner override `YTM_DATA_REPO_OWNER`.
+- Preview features also drop `voice_segments` (timestamps in a 30 s excerpt are meaningless).
+- The cloud refusal applies only when the exclude lists would come from a protocol's legacy
+  `exclude_dir`; an explicit `--exclude-dir` is allowed.
+
+## User steps, in order
+
+1. **Google Cloud OAuth client** (once, browser): follow `ytmusicapi-guide.md`, "Google OAuth
+   for playlist writes": create a project, enable YouTube Data API v3, configure the consent
+   screen as External and **publish to production**, create a Desktop OAuth client, download
+   its JSON.
+2. **Venv deps** (local): `~/.local/share/yt-music-playlist/venv/bin/pip install -r
+   requirements.txt -r requirements-setup.txt` (adds google-auth, google-auth-oauthlib), or
+   `bash .claude/skills/yt-music-playlist/scripts/cloud/setup.sh`.
+3. **Consent** (local): `$PY scripts/setup_auth.py --google CLIENT_SECRET.json`, then
+   `--verify-google`, then `--print-env` for the cloud env var.
+4. **Data repo**: the commands in `references/data-repo.md` "Setup" (gh repo create, clone to
+   `~/personal-playlist-data`, `import_local_data.py --dry-run` then for real, commit, push,
+   install the Claude GitHub App on it).
+5. **After merge**: run `./install.sh` from the main checkout (`~/personal-claude-skills`), since
+   skills moved to `.claude/skills/` and the `~/.claude/skills` symlinks must be repointed.
+   Don't run it from a worktree.
+6. **Cloud environment**: the "Manual / UI steps" above (`references/cloud.md` has the same).
+7. **Verification**: X1-X6 above, plus a local ketamine `--dry-run` showing
+   `exclude lists: ... (data repo)`.
