@@ -169,6 +169,15 @@ class ErrorsTest(unittest.TestCase):
             DataApiWriter(session).delete("x")
         self.assertNotIn("refresh token", str(ctx.exception))
 
+    def test_dropped_connection_is_a_data_api_error_and_not_retried(self):
+        from requests.exceptions import ConnectionError as RequestsConnectionError
+
+        session = mock.Mock()
+        session.request.side_effect = RequestsConnectionError("Remote end closed connection")
+        with self.assertRaisesRegex(DataApiError, "no response from Google"):
+            DataApiWriter(session).insert("PL1", "v" * 11)
+        self.assertEqual(session.request.call_count, 1)
+
 
 class EstimateTest(unittest.TestCase):
     def test_units(self):

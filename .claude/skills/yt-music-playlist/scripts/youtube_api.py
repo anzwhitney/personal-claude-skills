@@ -152,6 +152,11 @@ class DataApiWriter:
                     "Google rejected the refresh token (invalid_grant: revoked, expired after 6 months "
                     "unused, or a Testing-mode app's 7-day limit). Re-run `setup_auth.py --google` locally "
                     f"and update ${CREDENTIALS_ENV} where it's set.") from None
+            # requests' and google-auth's own network errors. Not retried: a
+            # write whose connection dropped may have landed.
+            if {c.__name__ for c in type(exc).__mro__} & {"RequestException", "TransportError"}:
+                raise DataApiError(f"{method} {resource}: no response from Google ({type(exc).__name__}); "
+                                   "check the network connection and try again") from None
             raise
         if 200 <= resp.status_code < 300:
             return resp.json() if resp.content else {}
