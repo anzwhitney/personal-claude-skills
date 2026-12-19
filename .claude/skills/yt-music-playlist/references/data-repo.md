@@ -62,6 +62,16 @@ What goes where:
 - Cloud sessions check the data repo out on a `claude/...` branch with no upstream. Both commands
   first switch it to the default branch, keeping uncommitted edits. If that branch already has its
   own commits they say so and don't switch; merge those by hand.
+- The caches and voice verdicts merge **by videoId** instead of by line, so two machines that both
+  added tracks don't conflict. `datarepo.sh` registers the merge driver
+  (`scripts/merge_keyed.py`) in the clone's own git config; a `git pull` run by hand uses it too,
+  once `datarepo.sh` has run there. If both sides changed the same cached track, the remote's
+  version wins. If both changed the same voice verdict, that's a conflict for the user.
+- Why the driver isn't set up in the data repo itself: git never takes a merge driver's command from
+  a repo's files, only from each clone's config, so a cloned repo can't make git run code. The
+  file-to-driver mapping could be committed there as `.gitattributes`, but it would do nothing
+  without that config, so it lives in `.git/info/attributes` next to it. Without them, git falls
+  back to its usual line merge.
 - It never force-pushes. On a rebase conflict it aborts the rebase, keeps the local commit,
   names the conflicting files and exits 3; merge by hand in the data repo.
 
