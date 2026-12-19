@@ -1,6 +1,7 @@
 """The Deezer-preview fallback for audio analysis, with no network: Deezer
 search, downloads, yt-dlp and the analyzer are all faked
 (run: python3 -m unittest discover scripts)."""
+import contextlib
 import io
 import os
 import sys
@@ -76,7 +77,7 @@ class FakeYtDlp(types.ModuleType):
 
         class YoutubeDL:
             def __init__(self, opts):
-                pass
+                outer.opts = opts
 
             def __enter__(self):
                 return self
@@ -93,11 +94,23 @@ class FakeYtDlp(types.ModuleType):
 
 
 class FetchAudioTest(unittest.TestCase):
-    def test_cloud_skips_yt_dlp(self):
+    def test_cloud_tries_yt_dlp(self):
+        fake = FakeYtDlp("ERROR: [youtube] vid: Sign in to confirm you're not a bot")
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": "true"}), \
-             mock.patch.dict(sys.modules, {"yt_dlp": None}):
+             mock.patch.dict(sys.modules, {"yt_dlp": fake, "deno": None}):
             with self.assertRaises(audio.BotCheckError):
                 audio.fetch_audio("vid", Path("/nonexistent"))
+        self.assertEqual(fake.calls, 1)
+
+    def test_honours_the_environments_cas(self):
+        for env, expected in (({"SSL_CERT_FILE": "/proxy-ca.pem"}, {"no-certifi"}),
+                              ({"SSL_CERT_FILE": "", "SSL_CERT_DIR": ""}, None)):
+            fake = FakeYtDlp("Sign in to confirm")
+            with mock.patch.dict(os.environ, env), \
+                 mock.patch.dict(sys.modules, {"yt_dlp": fake, "deno": None}):
+                with self.assertRaises(audio.BotCheckError):
+                    audio.fetch_audio("vid", Path("/nonexistent"))
+            self.assertEqual(fake.opts.get("compat_opts"), expected)
 
     def test_bot_check_is_not_retried(self):
         fake = FakeYtDlp("ERROR: [youtube] vid: Sign in to confirm you're not a bot")
@@ -137,7 +150,7 @@ class AnalyzeFallbackTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def analyze(self, fetch_error=None, preview=True, env=None):
+    def analyze(self, fetch_error=None, preview=True, env=None, refresh=False):
         def fetch_audio(video_id, dest):
             if fetch_error:
                 raise fetch_error
@@ -150,8 +163,9 @@ class AnalyzeFallbackTest(unittest.TestCase):
 
         with mock.patch.object(audio, "fetch_audio", fetch_audio), \
              mock.patch.object(audio, "fetch_preview", fetch_preview), \
-             mock.patch.dict(os.environ, env or {}):
-            return self.analyzer.analyze("vid", LABEL, duration_seconds=301)
+             mock.patch.dict(os.environ, env or {}), \
+             contextlib.redirect_stderr(io.StringIO()) as self.stderr:
+            return self.analyzer.analyze("vid", LABEL, duration_seconds=301, refresh=refresh)
 
     def test_full(self):
         feats = self.analyze()
@@ -166,6 +180,18 @@ class AnalyzeFallbackTest(unittest.TestCase):
         self.assertEqual(feats["arousal"], 5.0)
         self.assertEqual(self.stored["vid"]["source"], "preview")
         self.assertEqual(feats["duration"], 301)  # the track's length, not the 30 s excerpt's
+        self.assertIn("using a 30 s preview (bot)", self.stderr.getvalue())
+
+    def test_failed_refresh_keeps_full_features(self):
+        full = {**FULL_FEATURES, "source": "full"}
+        with mock.patch.object(audio, "cached_features", return_value=full):
+            self.assertIs(self.analyze(audio.BotCheckError("bot"), refresh=True), full)
+        self.assertEqual(self.stored, {})
+
+    def test_failed_refresh_may_replace_a_preview(self):
+        with mock.patch.object(audio, "cached_features", return_value={"source": "preview"}):
+            self.assertEqual(self.analyze(audio.BotCheckError("bot"), refresh=True)["source"], "preview")
+        self.assertIn("vid", self.stored)
 
     def test_any_fetch_failure_falls_back(self):
         self.assertEqual(self.analyze(RuntimeError("403"))["source"], "preview")

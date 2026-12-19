@@ -31,7 +31,7 @@ Feature dict (one per videoId, see analyze()):
   duration, source, analyzer_version, label ("Artist - Title")
 
 source is "full" (the whole track, via yt-dlp) or "preview" (Deezer's
-30-second preview, used where yt-dlp is blocked, as in cloud sessions).
+30-second preview, used when yt-dlp can't fetch the track).
 Preview features omit loud_start, loud_end, loud_contour and
 voice_segments, since a mid-track excerpt says nothing about the track's
 edges or where in it a voice falls; every other value
@@ -46,6 +46,7 @@ import math
 import os
 import shutil
 import ssl
+import sys
 import tempfile
 import time
 import urllib.request
@@ -302,10 +303,7 @@ def fetch_audio(video_id: str, dest_dir: Path, attempts: int = 3) -> Path:
     """Download a track's best audio-only stream (m4a preferred) into dest_dir.
     YouTube intermittently answers a stream request with 403 (a retry of the
     same request usually succeeds), so failures are retried with backoff.
-    A bot check isn't retried: it raises BotCheckError at once, and so does
-    any call in a cloud session, where YouTube is assumed to block yt-dlp."""
-    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
-        raise BotCheckError("yt-dlp isn't tried in cloud sessions (YouTube bot-checks datacenter IPs)")
+    A bot check isn't retried: it raises BotCheckError at once."""
     import yt_dlp
 
     opts = {
@@ -316,6 +314,10 @@ def fetch_audio(video_id: str, dest_dir: Path, attempts: int = 3) -> Path:
         "noprogress": True,
         "logger": _QuietLogger(),
     }
+    if os.environ.get("SSL_CERT_FILE") or os.environ.get("SSL_CERT_DIR"):
+        # yt-dlp trusts only certifi's bundle by default, which fails behind a
+        # proxy with its own CA; this makes it honour the CAs the env names.
+        opts["compat_opts"] = {"no-certifi"}
     try:
         from deno import find_deno_bin  # the pip-installed deno yt-dlp needs for YouTube
         opts["js_runtimes"] = {"deno": {"path": find_deno_bin()}}
@@ -460,8 +462,10 @@ class Analyzer:
                 duration_seconds: int | None = None) -> dict[str, Any]:
         """Cached features for a videoId, fetching and analyzing on a miss.
 
-        When yt-dlp fails (always, in cloud sessions), falls back to the
-        track's Deezer preview, which needs label and duration_seconds; set
+        When yt-dlp fails (often, from datacenter IPs), says why on stderr
+        and falls back to the track's Deezer preview, which needs label and
+        duration_seconds. A refresh never replaces full features with a
+        preview's: the cached ones are kept. Set
         YTM_AUDIO_PREVIEW_FALLBACK=0 to turn that off, or YTM_FORCE_PREVIEW=1
         to skip yt-dlp. A later --refresh where yt-dlp works replaces preview
         features with full ones. Raises on download/decode failure; callers
@@ -481,10 +485,16 @@ class Analyzer:
             except Exception as exc:
                 if os.environ.get("YTM_AUDIO_PREVIEW_FALLBACK") == "0":
                     raise
+                reason = str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__
+                cached = cached_features(video_id)
+                if cached and not is_preview(cached):
+                    print(f"audio: {label or video_id}: kept the cached full analysis ({reason})", file=sys.stderr)
+                    return cached
                 try:
                     path = fetch_preview(label, duration_seconds, tmp)
                 except NoPreviewError as no_preview:
-                    raise RuntimeError(f"{str(exc).splitlines()[0][:120]}; {no_preview}") from None
+                    raise RuntimeError(f"{reason[:120]}; {no_preview}") from None
+                print(f"audio: {label or video_id}: no full track, using a 30 s preview ({reason})", file=sys.stderr)
                 source = "preview"
             feats, vectors = self.analyze_file(path)
         finally:
