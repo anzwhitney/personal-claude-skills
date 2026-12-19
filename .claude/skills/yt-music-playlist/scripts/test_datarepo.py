@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 import import_local_data
+import merge_keyed
 
 SCRIPTS = Path(__file__).resolve().parent
 HAVE_GIT = shutil.which("git") is not None
@@ -202,6 +203,58 @@ class DataRepoScriptTest(unittest.TestCase):
         result = self.run_script("pull")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(self.branch(self.root), "experiment")
+
+    def write_cache(self, repo, data, name="audio-features.json"):
+        path = repo / "yt-music-playlist" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(merge_keyed.dump_per_line(data))
+        return path
+
+    def diverge(self, base, theirs, mine, name="audio-features.json"):
+        """Upstream holds theirs; my checkout has uncommitted changes."""
+        path = self.write_cache(self.root, base, name)
+        git(self.root, "add", "-A", env=self.env)
+        git(self.root, "commit", "-qm", "base", env=self.env)
+        git(self.root, "push", "-q", env=self.env)
+        other = self.clone("other")
+        self.write_cache(other, theirs, name)
+        git(other, "commit", "-qam", "theirs", env=self.env)
+        git(other, "push", "-q", env=self.env)
+        self.write_cache(self.root, mine, name)
+        return path
+
+    def test_save_merges_neighbouring_tracks(self):
+        path = self.diverge({"a": 1, "z": 1}, {"a": 1, "m": 2, "z": 1}, {"a": 1, "n": 3, "z": 1})
+        result = self.run_script("save", "mine")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), merge_keyed.dump_per_line({"a": 1, "m": 2, "n": 3, "z": 1}))
+        self.assertEqual(self.remote_log()[0], "mine")
+
+    def test_pull_merges_into_uncommitted_changes(self):
+        path = self.diverge({"a": 1}, {"a": 1, "m": 2}, {"a": 1, "n": 3})
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(path.read_text()), {"a": 1, "m": 2, "n": 3})
+
+    def test_same_cached_track_takes_the_remotes(self):
+        path = self.diverge({"a": 1}, {"a": 2}, {"a": 3, "n": 3})
+        result = self.run_script("save", "mine")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(path.read_text()), {"a": 2, "n": 3})
+
+    def test_same_voice_verdict_is_a_conflict(self):
+        path = self.diverge({"a": 1}, {"a": 2}, {"a": 3}, "voice-verdicts.json")
+        result = self.run_script("save", "mine")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("voice-verdicts.json", result.stderr)
+        self.assertEqual(json.loads(path.read_text()), {"a": 3})
+
+    def test_drivers_are_registered_once(self):
+        self.run_script("pull")
+        self.run_script("pull")
+        attrs = (self.root / ".git" / "info" / "attributes").read_text().splitlines()
+        self.assertEqual(len(attrs), len(set(attrs)))
+        self.assertEqual(git(self.root, "status", "--porcelain", env=self.env), "")
 
     def test_legacy_mode_is_a_no_op(self):
         env = {k: v for k, v in self.env.items() if k != "YTM_DATA_ROOT"}
