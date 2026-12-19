@@ -38,6 +38,8 @@ requests: uncached tracks cost ~15-30s each.
 - `--library [--protocol P]` lists tracks that are already fully analysed and not used yet. In a
   cloud session start there: YouTube usually blocks full downloads, so new tracks only get a
   30-second preview analysis.
+- Tracks that could only be previewed are queued for full analysis at home. `--queue TRACK...`
+  queues others ahead of time (`references/audio-analysis.md`, "The home queue").
 - The voice score is unreliable (texture reads as voice). After the user listens to a flagged
   track, record their verdict with `--mark-voice salient|ok TRACK...`; it overrides the score
   in every later dry-run.

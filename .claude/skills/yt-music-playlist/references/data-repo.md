@@ -11,6 +11,7 @@ personal-playlist-data/
   yt-music-playlist/
     lyrics-cache.json  audio-features.json  audio-embeddings.json  voice-verdicts.json
     plans/                       # <YYYY-MM-DD>-<slug>.json
+    audio-queue/                 # tracks waiting for a full analysis at home
   ketamine-infusion-playlist/
     exclude-playlists.json  exclude-tracks.json
     plans/                       # <YYYY-MM-DD>-<theme-slug>.json, pinned by dry-runs
@@ -56,7 +57,7 @@ What goes where:
 
 - `datarepo.sh pull` at session start.
 - `datarepo.sh save "<message>"` after a live create or sync, `--finalize`, exclude-list edits,
-  `--mark-voice`, or an analysis run that grew the caches. It commits everything, rebases onto
+  `--mark-voice`, or an analysis run that grew the caches or queued tracks. It commits everything, rebases onto
   the remote and pushes, **straight to the data repo's default branch**: it's single-user data,
   and a branch per session would leave the next session reading stale exclude lists.
 - Cloud sessions check the data repo out on a `claude/...` branch with no upstream. Both commands

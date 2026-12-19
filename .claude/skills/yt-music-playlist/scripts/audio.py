@@ -53,6 +53,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import audio_queue
 from merge_keyed import dump_per_line
 from ytm import DATA_DIR, STATE_DIR, label_key, same_length
 
@@ -475,7 +476,8 @@ class Analyzer:
         duration_seconds. A refresh never replaces full features with a
         preview's: the cached ones are kept. Set
         YTM_AUDIO_PREVIEW_FALLBACK=0 to turn that off, or YTM_FORCE_PREVIEW=1
-        to skip yt-dlp. A later --refresh where yt-dlp works replaces preview
+        to skip yt-dlp. Either way the track is queued for a full analysis at
+        home (audio_queue.py). A later --refresh where yt-dlp works replaces preview
         features with full ones. Raises on download/decode failure; callers
         decide how to report it."""
         if not refresh:
@@ -498,6 +500,8 @@ class Analyzer:
                 if cached and not is_preview(cached):
                     print(f"audio: {label or video_id}: kept the cached full analysis ({reason})", file=sys.stderr)
                     return cached
+                if os.environ.get("YTM_FORCE_PREVIEW") != "1":
+                    audio_queue.add(video_id, label, duration_seconds)
                 try:
                     path = fetch_preview(label, duration_seconds, tmp)
                 except NoPreviewError as no_preview:
