@@ -145,7 +145,8 @@ is untrue when you start, stop and ask.
   ~1,700–2,000 units. Full-replace sync can reach ~9,000/day, so diff sync is required.
 - `playlists.insert` needs the account to have a YouTube channel; with a brand account, pick
   that channel at consent.
-- yt-dlp from datacenter IPs: assume "Sign in to confirm you're not a bot". Deezer
+- yt-dlp from datacenter IPs: often "Sign in to confirm you're not a bot"; untested from
+  Anthropic's (→ X5). Deezer
   `api.deezer.com/search` returns `preview`, `isrc`, `duration`; preview URLs are signed and
   expire after ~15 min.
 
@@ -611,13 +612,13 @@ Acceptance (offline):
 
 ### C7 `cloud-audio-preview-fallback`
 
-Goal: uncached tracks still get analyzed in cloud, where yt-dlp is assumed blocked.
+Goal: uncached tracks still get analyzed in cloud when YouTube blocks yt-dlp.
 
 Files: `scripts/audio.py`, `scripts/build_playlist.py` (audio checks),
 `references/audio-analysis.md`, tests.
 
-1. `fetch_audio`: if `CLAUDE_CODE_REMOTE=true` or the error contains "Sign in to confirm" /
-   "not a bot", raise `BotCheckError` at once, without retries.
+1. `fetch_audio`: try yt-dlp in cloud too, honouring `SSL_CERT_FILE` (a proxy's CA). If the
+   error contains "Sign in to confirm" / "not a bot", raise `BotCheckError` without retries.
 2. `fetch_preview(label, duration_seconds)`: query
    `https://api.deezer.com/search?q=artist:"A" track:"T"`, falling back to a plain query; take
    the first result that passes `match.match_track` against the label **and** is within ±5 s
@@ -703,7 +704,10 @@ Cloud checks, first session (each has a fallback):
   `--finalize`; it shows in YTM; `datarepo.sh save` pushed to the data repo's default branch
   (fallback if rejected: push a branch and fast-forward locally). Then delete the throwaway in
   YTM and revert its exclude entry.
-- **X5 audio.** One uncached track: preview fallback works (C7).
+- **X5 audio.** `YTM_AUDIO_PREVIEW_FALLBACK=0 analyze_tracks.py` on 5-10 uncached tracks: how
+  many get a full analysis, and what reason do the rest give? Then without the variable: the
+  preview fallback works (C7). If full downloads are mostly blocked, build the home worker
+  (Follow-ups).
 - **X6 caching.** A second session reuses the setup-script snapshot (preflight reports venv
   OK in seconds). A session a week later: writes still work (production-mode token).
 
@@ -738,6 +742,18 @@ Local checks are listed per branch (C1, C2, C3, C4, C5).
 - After the C3/C4/X4 checks pass: delete the browser-cookie writer, `browser.json` handling,
   `setup_auth.py`'s header-paste flow, `YTM_READ_AUTH`, the `get_client` alias, the protocol's
   legacy `exclude_dir`, and the `~/.local/share/ketamine-playlist` fallback.
+- **Full-track analysis in cloud, if X5 shows yt-dlp is blocked: a home worker.** Edge and
+  transition checks need whole tracks, and the fix for a blocked IP is a home one. A cloud
+  session commits the videoIds it needs to a queue in the data repo; a background job on the
+  user's computer polls it, runs the existing analyzer there, and pushes the features back; the
+  session waits, then pulls. No new credential or open port; needs that computer awake (previews
+  otherwise). Considered instead:
+  - PO tokens (bgutil): its README says they don't get past IP-based login checks.
+  - Account cookies: a full Google credential in a plaintext env var, and yt-dlp warns the
+    account can be banned.
+  - A paid residential proxy: would have to be chained through the session's own proxy, which
+    reportedly allows only HTTPS on 443; adds cost and another credential.
+  - Remote Control: already works, with nothing to build, but the whole session runs at home.
 - Optional: move `candidate_playlists` into the data repo; add a single-repo SessionStart hook
   if preflight latency annoys.
 
