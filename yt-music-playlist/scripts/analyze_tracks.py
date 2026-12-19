@@ -31,10 +31,9 @@ Usage:
     python3 analyze_tracks.py --mark-voice ok "Yosi Horikawa - Tono"   # after listening
 
 Positional arguments are "Artist - Title" queries, or bare 11-character
-videoIds. argparse reads a videoId that starts with "-" as an option, so put
-such ids after "--" (`analyze_tracks.py -- -9Fa_E9T8nk`), or attach them to
-their option with "=" (`--similar-to=-9Fa_E9T8nk`). With --plan, tracks are taken from the plan in order (phase
-headings included); --transitions then also reports each adjacent pair.
+videoIds (ids starting with "-" work too, anywhere a track is expected).
+With --plan, tracks are taken from the plan in order (phase headings
+included); --transitions then also reports each adjacent pair.
 """
 from __future__ import annotations
 
@@ -55,7 +54,7 @@ from audio import (
     summary_columns,
     transition,
 )
-from ytm import get_client, resolve_track
+from ytm import get_client, parse_args_with_video_ids, resolve_track
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -102,7 +101,7 @@ def playlist_items(client, playlist_id: str) -> list[dict]:
     return items
 
 
-def main() -> int:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tracks", nargs="*", metavar="TRACK", help='"Artist - Title" query or videoId')
     parser.add_argument("--plan", metavar="PLAN_JSON", help="analyze every track in a plan, in order")
@@ -115,10 +114,14 @@ def main() -> int:
                         help="record your listening verdict for the given tracks, then exit: 'salient' "
                              "(voice that needs restricting), 'ok' (no voice, or only unobtrusive "
                              "background), or 'clear' to forget it. Verdicts override the detector.")
-    args = parser.parse_args()
-
+    args = parse_args_with_video_ids(parser, argv)
     if not (args.tracks or args.plan or args.playlist):
         parser.error("give track queries/videoIds, --plan, or --playlist")
+    return args
+
+
+def main() -> int:
+    args = parse_args()
     client = get_client()
     items = resolve_items(client, args.tracks)
     if args.plan:
