@@ -14,9 +14,11 @@ Two directories, both overridable by environment variable:
 
 Reads (search, lookups, lyrics, playlists) go through an unauthenticated
 ytmusicapi client: get_reader(). Only playlist writes need credentials:
-get_writer(). Exclude lists (which playlists/tracks not to reuse) are
-protocol-specific, so callers pass in their own `exclude_dir` rather than
-this module hard-coding one.
+get_writer(), which writes through the YouTube Data API by default.
+
+Exclude lists (which playlists/tracks not to reuse) are protocol-specific,
+so callers pass in their own `exclude_dir` rather than this module
+hard-coding one.
 """
 from __future__ import annotations
 
@@ -102,41 +104,81 @@ get_client = get_reader
 
 
 class BrowserWriter:
-    """Playlist writes through ytmusicapi with browser-cookie auth.
+    """Playlist writes through ytmusicapi with browser-cookie auth
+    (YTM_WRITER=browser): a temporary local fallback until the Data API path
+    has been checked live. Same interface as youtube_api.DataApiWriter, with
+    setVideoId as the item id. It keeps the old write pattern: batch adds,
+    and full-replace syncs (its reads lag its writes by seconds, so
+    verify-and-repair can't work)."""
 
-    Exposes only what the engine writes with, plus the authenticated
-    playlist read that live edits need (setVideoId, the per-item handle for
-    removing a track, is None in unauthenticated reads)."""
+    diff_sync = False
+    counts_units = False
+    units_used = 0
 
     def __init__(self, auth_file: Path | str) -> None:
         from ytmusicapi import YTMusic
 
         self.yt = YTMusic(str(auth_file))
 
-    def get_library_playlists(self, limit=None):
-        return self.yt.get_library_playlists(limit=limit)
+    def list_my_playlists(self) -> list[dict[str, Any]]:
+        return [{"playlistId": p["playlistId"], "title": p["title"], "count": p.get("count")}
+                for p in self.yt.get_library_playlists(limit=None)]
 
-    def get_playlist(self, playlist_id: str, limit=None):
-        return self.yt.get_playlist(playlist_id, limit=limit)
+    def list_items(self, playlist_id: str) -> list[dict[str, Any]]:
+        tracks = self.yt.get_playlist(playlist_id, limit=None).get("tracks") or []
+        return [{"item_id": t.get("setVideoId"), "videoId": t.get("videoId"), "position": i,
+                 "playlistId": playlist_id} for i, t in enumerate(tracks)]
 
-    def create_playlist(self, title: str, description: str, privacy_status: str = "UNLISTED"):
-        return self.yt.create_playlist(title=title, description=description, privacy_status=privacy_status)
+    def create(self, title: str, description: str = "", privacy: str = "UNLISTED") -> str:
+        return self.yt.create_playlist(title=title, description=description, privacy_status=privacy)
 
-    def add_playlist_items(self, playlist_id: str, videoIds: list[str], duplicates: bool = True):
-        return self.yt.add_playlist_items(playlist_id, videoIds=videoIds, duplicates=duplicates)
+    def add_all(self, playlist_id: str, video_ids: list[str], attempts: int = 3) -> None:
+        """One batch add. It can transiently 409 right after create_playlist
+        (observed empirically), so retry with backoff."""
+        for attempt in range(1, attempts + 1):
+            try:
+                self.yt.add_playlist_items(playlist_id, videoIds=video_ids, duplicates=True)
+                return
+            except Exception:  # noqa: BLE001
+                if attempt == attempts:
+                    raise
+                time.sleep(2 * attempt)
 
-    def remove_playlist_items(self, playlist_id: str, videos: list[dict[str, str]]):
-        return self.yt.remove_playlist_items(playlist_id, videos)
+    def insert(self, playlist_id: str, video_id: str, position: int | None = None) -> dict[str, Any]:
+        self.add_all(playlist_id, [video_id])
+        return {"item_id": None, "videoId": video_id, "position": position, "playlistId": playlist_id}
+
+    def delete(self, item: dict[str, Any]) -> None:
+        self.delete_all(item["playlistId"], [item])
+
+    def delete_all(self, playlist_id: str, items: list[dict[str, Any]]) -> None:
+        videos = [{"videoId": i["videoId"], "setVideoId": i["item_id"]} for i in items if i.get("item_id")]
+        if videos:
+            self.yt.remove_playlist_items(playlist_id, videos)
+
+    def move(self, item: dict[str, Any], position: int) -> None:
+        raise NotImplementedError("the browser writer syncs by full replace, not moves")
 
 
 def get_writer():
-    """The client for playlist writes (create, add, remove) and listing the
-    account's own playlists. Raises a clear error if no credentials exist."""
-    if not AUTH_FILE.exists():
-        raise FileNotFoundError(
-            f"No auth file at {AUTH_FILE}. Playlist writes need credentials: run scripts/setup_auth.py first."
-        )
-    return BrowserWriter(AUTH_FILE)
+    """The client for playlist writes and for listing the account's own
+    playlists. YTM_WRITER picks the backend:
+      dataapi (default)  YouTube Data API v3 with an OAuth refresh token
+                         (youtube_api.py; setup_auth.py --google)
+      browser            ytmusicapi with browser cookies (browser.json), a
+                         temporary local fallback
+    Raises a clear error if that backend has no credentials."""
+    backend = (os.environ.get("YTM_WRITER") or "dataapi").lower()
+    if backend == "browser":
+        if not AUTH_FILE.exists():
+            raise FileNotFoundError(
+                f"YTM_WRITER=browser, but there's no auth file at {AUTH_FILE}. Run scripts/setup_auth.py first.")
+        return BrowserWriter(AUTH_FILE)
+    if backend != "dataapi":
+        raise ValueError(f"YTM_WRITER must be 'dataapi' or 'browser', not {backend!r}")
+    import youtube_api
+
+    return youtube_api.DataApiWriter.from_credentials()
 
 
 

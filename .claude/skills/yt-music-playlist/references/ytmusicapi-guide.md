@@ -45,16 +45,42 @@ No-reuse tracking is opt-in and per-consumer when used; see `exclude-lists.md`.
 | `YTM_DATA_DIR` | `$YTM_STATE_DIR` | Durable data: `lyrics-cache.json`, `audio-features.json`, `audio-embeddings.json`, `voice-verdicts.json`. |
 | `YTM_PY` | `~/.local/share/yt-music-playlist/venv/bin/python3` | The python consuming skills run scripts with. |
 | `YTM_READ_AUTH` | unset | `browser` makes reads use the browser auth file too. A temporary debugging hatch; normally unneeded. |
+| `YTM_GOOGLE_OAUTH_JSON` | unset | Data API credentials as JSON (cloud); else `$YTM_STATE_DIR/google-oauth.json`. |
+| `YTM_WRITER` | `dataapi` | Playlist write backend: `dataapi`, or `browser` (browser cookies; temporary local fallback). |
+| `YTM_QUOTA_WARN_UNITS` | `5000` | Warn before a write estimated to cost more Data API units than this. |
 
 ## Reads need no login
 
 Every read (search, artist and album catalog, watch playlists, lyrics, `get_song`, and
 `get_playlist` on public or unlisted playlists) goes through an **unauthenticated**
 `YTMusic()` client (`ytm.get_reader()`). So `search_tracks.py`, `analyze_tracks.py`, `--show`,
-`--check-availability` and every `--dry-run` work without any credentials. Two things
-unauthenticated reads lack: `setVideoId` (it comes back `None`) and the account's own
-playlists (`get_library_playlists`), so live edits and `--list-playlists` go through the
-writer (`ytm.get_writer()`), which needs the auth below.
+`--check-availability` and every `--dry-run` (including a `--sync` dry-run's edit list) work
+without any credentials. Two things unauthenticated reads lack: `setVideoId` (it comes back
+`None`) and the account's own playlists (`get_library_playlists`), so live edits and
+`--list-playlists` go through the writer (`ytm.get_writer()`, the Data API by default).
+
+## Writes (YouTube Data API)
+
+`youtube_api.DataApiWriter`, over `https://www.googleapis.com/youtube/v3`:
+
+- `playlists.insert` (create; `status.privacyStatus` `unlisted`), `playlistItems.insert`
+  (one per track; optional `snippet.position`), `playlistItems.delete` (by playlistItem
+  `id`, the Data API's equivalent of `setVideoId`), `playlistItems.update` (move; resends
+  `playlistId` and `resourceId`), `playlistItems.list` and `playlists.list(mine=true)`
+  (50 per page), `channels.list(mine=true)` (setup check).
+- Inserts run one at a time; a transient 409 or 5xx is retried twice with backoff. Rapid
+  inserts are reported to land out of order occasionally, so a create re-reads the playlist
+  and repairs the order with moves.
+- Lists lag writes: measured live, a read right after a write always missed it, then was
+  right within about 0.5–2 s, sometimes flipping back once. So the check re-reads every 2 s
+  for up to 10 s, and repairs only when repeated reads agree on a wrong order.
+- `--sync` computes the fewest edits (`scripts/sync_ops.py`: keep a longest common
+  subsequence, move misplaced copies, delete the rest, insert what's missing) and verifies
+  afterwards. `--full-replace` empties and refills instead.
+- Every live run prints `Data API units used: N (~M% of 10,000/day)`. No method deletes a
+  playlist: delete throwaways by hand in YouTube Music.
+- Data API playlists are ordinary `PL…` playlists, the same objects ytmusicapi created, so
+  they show in YouTube Music's library and play there.
 
 A **private** playlist can't be read at all this way: `--show`, `--sync`, `--finalize` and
 `--check-availability` on one stop with "can't read playlist … without logging in". Keep the
@@ -120,9 +146,9 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 | Operation | Units |
 |---|---|
 | `--list-playlists` | 1 per 50 playlists |
-| create, 15 tracks (1 playlist + 15 inserts + 1 verify list) | ~801 |
-| sync, diff-based, k tracks changed | ~100·k + 50 per move + 1 (≈ 400–500 for k = 4) |
-| sync, `--full-replace` (15 → 15) | ~1,501 |
+| create, 15 tracks (1 playlist + 15 inserts + 1–2 verify lists) | ~802 |
+| sync, diff-based, k tracks changed | ~100·k + 50 per move + 2–3 (≈ 400–500 for k = 4) |
+| sync, `--full-replace` (15 → 15) | ~1,502 |
 | finalize, add-exclude, dry-runs, search, lyrics, `--show` | 0 |
 | prune-unavailable | 50 per removed track |
 
@@ -169,28 +195,28 @@ yt = YTMusic("~/.local/share/yt-music-playlist/browser.json")
   `artists`, `album`, `length` and `videoType` (`MUSIC_VIDEO_TYPE_ATV` = a song). Used to
   look up a pinned videoId; `get_song(videoId)["videoDetails"]` (`title`, `author`,
   `lengthSeconds`, no album) is the fallback when that comes back without the id.
+The write calls below are used only by the `YTM_WRITER=browser` fallback (`ytm.BrowserWriter`).
+
 - `create_playlist(title, description, privacy_status="UNLISTED", video_ids=None)` -> returns
   the new `playlistId`. `privacy_status` is one of `PUBLIC` / `PRIVATE` / `UNLISTED`.
 - `add_playlist_items(playlistId, videoIds, duplicates=True)` -> adds items in the given list
   order, so phase ordering (Build -> Peak -> Wind-down) is preserved in the playlist. **Can
   transiently return HTTP 409 Conflict immediately after `create_playlist`** — confirmed by
-  live testing, not documented behavior. `build_playlist.py`'s `_add_items_with_retry` retries
-  up to 3 times with backoff; call through it rather than the raw API when adding items right
-  after creating a playlist.
+  live testing, not documented behavior. `BrowserWriter.add_all` retries up to 3 times with
+  backoff.
 - `remove_playlist_items(playlistId, videos)` -> each item needs **both** `videoId` and
   `setVideoId`. `setVideoId` is only available from `get_playlist()` (search results don't have
   it) — fetch the live playlist first if you need to remove specific items.
 - **Reordering.** `edit_playlist(playlistId, moveItem=(setVideoId, before_setVideoId))` moves
-  one item (confirmed live, 2026-12-15), but the scripts don't use it. `--sync`'s approach
-  (remove everything, then re-add in plan order) gets an exact order and runs every plan check,
-  at the cost of transiently emptying the playlist mid-operation. Don't hand-edit a playlist
-  through these calls: put known videoIds in the plan and `--sync` instead, so the phase,
+  one item (confirmed live, 2026-12-15), but the scripts don't use it: with the browser writer,
+  `--sync` removes everything and re-adds in plan order. Don't hand-edit a playlist through any
+  of these calls: put known videoIds in the plan and `--sync` instead, so the phase,
   diversity, lyrics and boundary checks still run.
 - `get_playlist(playlistId, limit=None)` -> dict including a `tracks` list (each with
-  `videoId`, `setVideoId`, `title`, `artists`, `duration_seconds`); used both to fetch the live
-  contents of excluded playlists and, via `--show`/`--sync`, to edit a live playlist.
-- `get_library_playlists(limit=None)` -> list of `{playlistId, title, count, ...}`; used to
-  let the user pick which existing playlists to exclude from, on first run.
+  `videoId`, `title`, `artists`, `duration_seconds`, `isAvailable`, and `setVideoId` only when
+  authenticated); used to read excluded playlists and, via `--show`/`--sync`, a live playlist.
+- `get_library_playlists(limit=None)` -> list of `{playlistId, title, count, ...}` (browser
+  writer only; the Data API's `playlists.list(mine=true)` replaces it for `--list-playlists`).
 - `delete_playlist(playlistId)` -> permanently deletes a playlist. Not used by any script
   command (no destructive playlist-deletion feature exists here); only ever called ad hoc to
   clean up a throwaway test playlist during development.
