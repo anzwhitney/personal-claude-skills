@@ -5,6 +5,8 @@ import contextlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -146,6 +148,28 @@ class WritesTest(Base):
         self.assertEqual(writer.calls[0], ("create", "T", "UNLISTED"))
         self.assertEqual([c[1] for c in writer.calls if c[0] == "insert"], ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
         self.assertIn("Data API units used: 201 (~2% of 10,000/day)", out)
+
+    def test_create_that_fails_partway_names_the_playlist(self):
+        writer = FakeWriter()
+        writer.add_all = mock.Mock(side_effect=build_playlist.QuotaExceeded("quota exhausted"))
+        self.write_plan(["aaaaaaaaaa1"])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(build_playlist.QuotaExceeded):
+                build_playlist.cmd_plan(Reader(), str(self.plan), build_playlist.load_protocol(None), None,
+                                        dry_run=False, check_lyrics=False, check_audio=False,
+                                        writer_factory=lambda: writer)
+        self.assertIn("list=PLnew", out.getvalue())
+        self.assertIn("--sync PLnew", err.getvalue())
+
+    def test_missing_credentials_print_one_line_not_a_traceback(self):
+        script = Path(build_playlist.__file__)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("YTM_")}
+        proc = subprocess.run([sys.executable, str(script), "--list-playlists"], capture_output=True, text=True,
+                              env={**env, "YTM_STATE_DIR": self.tmp.name, "YTM_DATA_DIR": self.tmp.name})
+        self.assertEqual(proc.returncode, 2)
+        self.assertTrue(proc.stderr.startswith("error: No Data API credentials"), proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_create_repairs_out_of_order_inserts(self):
         writer = FakeWriter(scramble_inserts=True)
