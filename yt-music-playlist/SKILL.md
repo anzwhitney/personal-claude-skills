@@ -77,8 +77,8 @@ invokes this skill's `build_playlist.py` with it.
    ```
 
    A protocol-less playlist can use a single unnamed segment, e.g. `{"name": "Tracks", "tracks": [...]}`.
-   A track entry is a plain string, or an object that pins a `videoId` or adds `album` and
-   `duration` hints. `vocal_ok` is optional — a list of queries (or videoIds) to manually
+   A track entry is a plain string, a bare videoId (e.g. one `analyze_tracks.py` showed; looked
+   up, not searched), or an object that pins a `videoId` or adds `album` and `duration` hints. `vocal_ok` is optional — a list of queries (or videoIds) to manually
    clear if the vocal policy (if any) flags a verified false positive.
 
 3. **Dry-run.** Run `scripts/build_playlist.py [--protocol PATH] --plan /tmp/plan.json
@@ -89,7 +89,14 @@ invokes this skill's `build_playlist.py` with it.
    pick the right candidate from the issue or `search_tracks.py` and pin its `videoId`, or
    pin a track deliberately to accept it. "approximate match" and "resolution note" lines
    (e.g. equally good versions of different lengths) are advisory: read them, and pin when
-   the version matters. If a protocol's vocal policy is active, pass `--no-lyrics-check` for a faster
+   the version matters.
+
+   The dry-run also **rewrites the plan file**, pinning each verified track as
+   `{"query", "videoId"}`, so the live create or sync uses exactly the tracks it checked
+   (`--no-pin` leaves the file alone). Approximate matches aren't pinned: check them, then pin
+   the right `videoId` yourself. When you change a pinned entry's `query`, delete its `videoId`
+   too, or the old track stays (flagged as "PINNED TRACK DOESN'T MATCH ITS QUERY").
+   If a protocol's vocal policy is active, pass `--no-lyrics-check` for a faster
    timing-only iteration pass (the title heuristic still runs; network lyrics lookups are
    cached across runs). If the protocol has an `audio_policy`, the timeline also shows audio
    columns and advisory energy, transition and voice warnings; `--no-audio-check` skips them.
@@ -113,6 +120,11 @@ invokes this skill's `build_playlist.py` with it.
    to preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
    (full remove-and-re-add in plan order). Pinned entries resolve to the same tracks, so only
    the entries you changed are re-searched. Repeat steps 6-7 as needed.
+
+   To put tracks you already have videoIds for into a live playlist, add them to the plan
+   (bare videoIds are fine) and `--sync` it, dry-run first. Don't edit the playlist with
+   ytmusicapi calls directly: that skips the phase-timing, diversity, lyrics and boundary
+   checks.
 
 ## Optional: avoid reusing tracks across playlists
 

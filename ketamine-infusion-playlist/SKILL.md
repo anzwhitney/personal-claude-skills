@@ -129,8 +129,9 @@ feature cache, but can't analyze new ones.
    }
    ```
 
-   A track entry is a string or an object pinning a `videoId` (or giving `album`/`duration`
-   hints); see the shared skill's `references/ytmusicapi-guide.md`, "Track resolution".
+   A track entry is a string, a bare videoId (e.g. from `analyze_tracks.py`; looked up, not
+   searched), or an object pinning a `videoId` (or giving `album`/`duration` hints); see the
+   shared skill's `references/ytmusicapi-guide.md`, "Track resolution".
    `vocal_ok` is optional — a list of queries (or videoIds) to manually clear if the automated
    vocal check flags a verified false positive.
 
@@ -148,6 +149,10 @@ feature cache, but can't analyze new ones.
    against their rising/falling arc. `--no-audio-check` skips this for timing-only passes.
    Treat the audio warnings as prompts to listen and weigh up, not hard rules. The mood models
    are coarse, and a deliberate contrast can be right.
+   The dry-run also rewrites the plan file, pinning each verified track's `videoId`, so the
+   live create uses exactly the tracks it checked (`--no-pin` to skip). Approximate matches
+   aren't pinned: check them, then pin the right `videoId`. When changing a pinned entry's
+   `query`, delete its `videoId` too.
 
 6. **Iterate.** If there are blocking issues (not-found, mismatch, duplicate, already-used, a track starting at/after
    50:00, confirmed vocals, or total under 50:00) or the timeline doesn't look right, revise the
@@ -156,8 +161,9 @@ feature cache, but can't analyze new ones.
 
 7. **Create.** Once the user approves, run the same command without `--dry-run`. This creates
    an **unlisted** playlist titled per the plan's `title` (`protocol.json`'s `privacy_status`
-   controls visibility) and adds the resolved tracks in phase order. It also pins each verified
-   track's `videoId` in the plan file, so later syncs keep exactly these tracks. **It is deliberately NOT added
+   controls visibility) and adds the resolved tracks in phase order: the ones the dry-run pinned,
+   so what was checked is what's created. It also pins any remaining (approximate) matches, so
+   later syncs keep exactly these tracks. **It is deliberately NOT added
    to the exclude-list yet** — a successful create doesn't mean the user is done, since they
    need to listen to it first. Report the playlist URL and final timeline back to the user, and
    tell them the next three steps.
@@ -169,7 +175,9 @@ feature cache, but can't analyze new ones.
    `$PY $ENGINE --protocol $KTM/protocol.json --sync PLAYLIST_ID --plan plan.json --dry-run` to
    preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
    (full remove-and-re-add in plan order) without treating the playlist's own current tracks as
-   already-used. Repeat steps 8-9 as needed.
+   already-used. Repeat steps 8-9 as needed. To add tracks you already have videoIds for, put
+   them in the plan (bare videoIds are fine) and sync; never edit the playlist with ytmusicapi
+   calls directly, which skips the phase, diversity, lyrics and 50:00 checks.
 
 10. **Finalize.** Once the user explicitly confirms the playlist is done, run
     `$PY $ENGINE --protocol $KTM/protocol.json --finalize PLAYLIST_ID`. This is the only step
