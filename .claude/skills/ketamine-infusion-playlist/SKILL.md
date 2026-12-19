@@ -68,14 +68,18 @@ feature cache, but can't analyze new ones.
 
 ## Workflow
 
-1. **Preflight.** Ensure the shared venv exists and its `requirements.txt` is installed.
-   Curation and dry-runs need no login. Before the first create, sync or prune of a session,
+1. **Preflight.** Run `bash $YTM/scripts/cloud/preflight.sh` first. It builds the shared venv
+   if needed (tell the user if it says this takes minutes), pulls the data repo, and prints a
+   status line per item; see the shared skill's `references/cloud.md` for each. In a cloud
+   session (`CLAUDE_CODE_REMOTE=true`), don't attempt interactive auth: on credentials MISSING
+   or INVALID, or a host BLOCKED, stop before any write and point the user to
+   `references/cloud.md`. With `data root MISSING-IN-CLOUD`, curate and dry-run but don't
+   create, sync or finalize. Curation and dry-runs need no login. Before the first create, sync or prune of a session,
    run `$PY $YTM/scripts/setup_auth.py --verify-google`: playlist writes go through the
    YouTube Data API with the user's OAuth token. If it reports no credentials, the user runs
    the one-time setup in the shared skill's `references/ytmusicapi-guide.md`, "Google OAuth
    for playlist writes". (The credentials are account-level and shared with any other playlist
-   skill built on `yt-music-playlist`.) Run `$DATAREPO pull` so this session sees the latest
-   exclude lists, plans and caches.
+   skill built on `yt-music-playlist`.)
 
    **Save to the data repo** with `$DATAREPO save "<what changed>"` after each live create or
    sync, `--finalize`, `--add-exclude`/`--remove-exclude`, `--add-exclude-track`, `--mark-voice`,

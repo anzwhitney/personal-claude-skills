@@ -658,7 +658,8 @@ Create a **personal** environment named e.g. `playlists` (never organization-sha
    (previews). `*.googleapis.com` (Data API, OAuth refresh), PyPI and GitHub are default.
    Note any extra host seen in a CONNECT 403 during verification.
 2. **Environment variables:**
-   - `YTM_GOOGLE_OAUTH_JSON=<line from setup_auth.py --print-env>` (required for writes).
+   - The `YTM_GOOGLE_OAUTH_JSON=...` line that `setup_auth.py --print-env` prints, run on your
+     own computer after the Google consent (required for writes).
    - `YTM_DATA_ROOT=<path>` only if X1 shows the clones aren't siblings.
    - `YTM_DATA_REPO_TOKEN=<fine-grained PAT>` only under fallback F1.
 3. **Setup script** (saves minutes per session through the snapshot cache; the path is found
