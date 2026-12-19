@@ -214,8 +214,14 @@ feature cache, but can't analyze new ones.
     `$PY $ENGINE --protocol $KTM/protocol.json --finalize PLAYLIST_ID`. This is the only step
     that records the playlist in the exclude-list so its tracks aren't reused in a future
     session. Do not finalize on the user's behalf just because a create or sync succeeded.
-    Then `$DATAREPO save "Finalize <title>"`. A playlist id argument may also be the
-    playlist's share URL.
+    A playlist id argument may also be the playlist's share URL.
+
+    Then stock up for next time, without asking (the user has approved this standing step):
+    pick about 30 tracks that would suit future sessions (spread over the three phases, in the
+    vein of this session and `curation-notes.md`, not already in `--library`), and queue them for
+    full analysis at home with `$PY $YTM/scripts/analyze_tracks.py --queue "Artist - Title" ...`.
+    It skips any it reports as a MISMATCH or NOT FOUND.
+    Finish with `$DATAREPO save "Finalize <title>"`.
 
 11. **Optional follow-up.** If the user mentions standout tracks or things that didn't work
     after a session, append a short note to `references/curation-notes.md` for next time (and
