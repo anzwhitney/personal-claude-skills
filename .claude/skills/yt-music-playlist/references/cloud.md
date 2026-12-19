@@ -131,8 +131,9 @@ Quota: see `ytmusicapi-guide.md`, "Quota". A typical session costs about 1,700-2
   Dry-runs still work (reads cost no units).
 - **yt-dlp "Sign in to confirm you're not a bot"**: common from datacenter IPs; audio
   analysis falls back to 30-second previews, which can't check loudness at track edges
-  (`audio-analysis.md`). For full checks, run `analyze_tracks.py --refresh` on those tracks at
-  home, or run the session there with Remote Control. Don't add YouTube cookies here. Any other
+  (`audio-analysis.md`). Start from tracks that already have a full analysis
+  (`analyze_tracks.py --library`). Previewed tracks are queued for the home worker, which
+  upgrades them when that machine is next awake and plugged in. Don't add YouTube cookies here. Any other
   reason (certificate, CONNECT 403) is a setup problem to fix, not a YouTube block.
 - **`data root MISSING-IN-CLOUD`**: start the session with both repositories, or set
   `YTM_DATA_ROOT`. If multi-repo sessions don't list the skills, use a single-repo session on
