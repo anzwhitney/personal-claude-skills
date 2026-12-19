@@ -71,6 +71,9 @@ without any credentials. Two things unauthenticated reads lack: `setVideoId` (it
 - Inserts run one at a time; a transient 409 or 5xx is retried twice with backoff. Rapid
   inserts are reported to land out of order occasionally, so a create re-reads the playlist
   and repairs the order with moves.
+- Lists lag writes: measured live, a read right after a write always missed it, then was
+  right within about 0.5–2 s, sometimes flipping back once. So the check re-reads every 2 s
+  for up to 10 s, and repairs only when repeated reads agree on a wrong order.
 - `--sync` computes the fewest edits (`scripts/sync_ops.py`: keep a longest common
   subsequence, move misplaced copies, delete the rest, insert what's missing) and verifies
   afterwards. `--full-replace` empties and refills instead.

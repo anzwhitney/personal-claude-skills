@@ -153,7 +153,62 @@ class WritesTest(Base):
             rc, out = self.create(writer, ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
         self.assertEqual(writer.vids("PLnew"), ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
         self.assertIn("repairing", out)
-        sleep.assert_called_once()
+        self.assertEqual(sleep.call_count, build_playlist.VERIFY_READS - 1)
+
+    def _lag_after_writes(self, writer, stale_reads):
+        """Make the next `stale_reads` lists after each write return the
+        playlist as it was before that write."""
+        real_list, state = writer.list_items, {"left": 0, "old": None}
+
+        def wrap(name):
+            real = getattr(writer, name)
+
+            def call(*args):
+                if not state["left"]:
+                    state["old"] = real_list("PL1")
+                state["left"] = stale_reads
+                return real(*args)
+            setattr(writer, name, call)
+
+        for name in ("insert", "delete", "move"):
+            wrap(name)
+
+        def lagging(pid):
+            if state["left"]:
+                state["left"] -= 1
+                return state["old"]
+            return real_list(pid)
+        writer.list_items = lagging
+
+    def test_no_false_warning_when_the_read_after_a_repair_is_stale(self):
+        target = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]
+        writer = FakeWriter({"PL1": ["bbbbbbbbbb2", "aaaaaaaaaa1", "cccccccccc3"]})
+        self._lag_after_writes(writer, 1)
+        err = io.StringIO()
+        with mock.patch.object(build_playlist.time, "sleep"), contextlib.redirect_stderr(err), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(build_playlist._verify_order(writer, "PL1", target))
+        self.assertEqual(writer.vids("PL1"), target)
+        self.assertEqual(err.getvalue(), "")
+
+    def test_sync_waits_out_several_stale_lists(self):
+        live = ["aaaaaaaaaa1", "bbbbbbbbbb2"]
+        writer = FakeWriter({"PL1": live})
+        self._lag_after_writes(writer, 3)
+        with mock.patch.object(build_playlist.time, "sleep"):
+            rc, out = self.sync(writer, live, ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
+        self.assertEqual(writer.vids("PL1"), ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"])
+        self.assertNotIn("repairing", out)
+
+    def test_does_not_repair_while_reads_disagree(self):
+        target = ["aaaaaaaaaa1", "bbbbbbbbbb2"]
+        writer = FakeWriter({"PL1": target})
+        items = writer.list_items("PL1")
+        writer.list_items = mock.Mock(side_effect=[items[:n % 2] for n in range(build_playlist.VERIFY_READS)])
+        writer.calls.clear()
+        with mock.patch.object(build_playlist.time, "sleep"), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(build_playlist._verify_order(writer, "PL1", target))
+        self.assertEqual(writer.calls, [])
 
     def test_verify_waits_out_a_stale_list_instead_of_repairing(self):
         target = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]

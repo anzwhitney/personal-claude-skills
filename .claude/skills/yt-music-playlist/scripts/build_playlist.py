@@ -224,30 +224,49 @@ def _report_units(writer) -> None:
         print(f"Data API units used: {quota_note(writer.units_used)}")
 
 
-VERIFY_SETTLE_SECONDS = 3
+# Measured live: a list read right after a write misses it every time, is
+# usually right within 0.5-1.3 s, and can flip back to the old view until
+# about 2 s after the write.
+VERIFY_READS = 6
+VERIFY_INTERVAL_SECONDS = 2
+
+
+def _read_until(writer, playlist_id: str, target: list[str]) -> tuple[list[dict], bool]:
+    """Re-read the playlist until it matches target, for up to ~10 s.
+    Returns (items, settled): the last read, and whether the last two reads
+    agreed (or it matched)."""
+    previous = None
+    for attempt in range(VERIFY_READS):
+        if attempt:
+            time.sleep(VERIFY_INTERVAL_SECONDS)
+        items = writer.list_items(playlist_id)
+        if [i["videoId"] for i in items] == target:
+            return items, True
+        ids = [i["item_id"] for i in items]
+        settled = ids == previous
+        previous = ids
+    return items, settled
 
 
 def _verify_order(writer, playlist_id: str, target: list[str]) -> bool:
     """Re-read the playlist and repair its order with the fewest edits. The
     Data API can land rapid inserts out of order. Writers whose reads lag
-    their writes (diff_sync False) aren't checked."""
+    their writes for longer (diff_sync False) aren't checked.
+
+    Repairing from a stale view would re-insert tracks that did land
+    (duplicates), so edit only once repeated reads agree on a wrong order."""
     if not writer.diff_sync:
         return True
-    items = writer.list_items(playlist_id)
+    items, settled = _read_until(writer, playlist_id, target)
     if [i["videoId"] for i in items] == target:
         return True
-    # A list right after a burst of writes can lag them. Repairing from a
-    # stale view would re-insert tracks that did land (duplicates), so look
-    # again once before editing anything.
-    time.sleep(VERIFY_SETTLE_SECONDS)
-    items = writer.list_items(playlist_id)
-    if [i["videoId"] for i in items] == target:
-        return True
-    ops = plan_sync_ops(items, target)
-    print(f"Playlist order differs from the plan; repairing with {len(ops)} edit(s).")
-    apply_ops(writer, playlist_id, ops)
-    if [i["videoId"] for i in writer.list_items(playlist_id)] == target:
-        return True
+    if settled:
+        ops = plan_sync_ops(items, target)
+        print(f"Playlist order differs from the plan; repairing with {len(ops)} edit(s).")
+        apply_ops(writer, playlist_id, ops)
+        items, _ = _read_until(writer, playlist_id, target)
+        if [i["videoId"] for i in items] == target:
+            return True
     print(f"warning: {playlist_id} still doesn't match the plan's order; check it with --show and "
           "re-run --sync.", file=sys.stderr)
     return False
