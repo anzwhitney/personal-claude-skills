@@ -32,6 +32,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Mapping
 
+from merge_keyed import dump_indented
 from match import ambiguity_note, artist_in_query, artist_match, match_track, parse_duration, parse_query, rank_candidates
 
 
@@ -523,7 +524,7 @@ def load_lyrics_cache() -> dict[str, bool]:
 
 def save_lyrics_cache(cache: dict[str, bool]) -> None:
     ensure_data_dir()
-    LYRICS_CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False) + "\n")
+    LYRICS_CACHE_FILE.write_text(dump_indented(cache))
 
 
 def check_vocals(client, video_id: str) -> bool | None:
