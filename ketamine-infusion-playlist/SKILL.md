@@ -91,7 +91,8 @@ feature cache, but can't analyze new ones.
    the phase-template's character descriptions, `curation-notes.md`, the diversity rule (prefer
    non-consecutive artists; cap ~2-3 tracks per artist per playlist, except the
    Max-Cooper-heavy Peak), and the instrumental-only hard rule above. Write queries as the exact
-   artist and title, without album words: every resolution is checked against them. To pick
+   artist and title ("Artist - Title"; "Artist Title Album" also works when the dashed form
+   resolves wrongly): every resolution is checked against them. To pick
    between versions (album vs compilation, edit, live), or to sanity-check a track's vocal
    status before committing it, audition candidates with
    `$PY $(dirname $ENGINE)/search_tracks.py -n 5 "Artist - Title"` (add `--deep` to list every

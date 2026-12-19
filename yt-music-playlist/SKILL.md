@@ -53,7 +53,8 @@ invokes this skill's `build_playlist.py` with it.
 
 2. **Curate.** Propose candidate tracks (as "Artist - Title" strings), honoring whatever
    protocol is in play (if any) plus the user's stated preferences. Use the exact artist and
-   title, not extra words: resolution is verified against them (see "Track resolution" in
+   title ("Artist - Title"; "Artist Title Album" without the dash also verifies, if the dashed
+   form keeps resolving wrongly): resolution is verified against them (see "Track resolution" in
    `references/ytmusicapi-guide.md`). To audition versions, run
    `scripts/search_tracks.py -n 5 "Artist - Title"`. It ranks candidates by match and gives
    each a verdict and videoId; add `--deep` to list every release carrying the title. Pin the

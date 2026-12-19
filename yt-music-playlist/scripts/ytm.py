@@ -19,7 +19,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from match import ambiguity_note, artist_match, match_track, parse_duration, parse_query, rank_candidates
+from match import ambiguity_note, artist_in_query, artist_match, match_track, parse_duration, parse_query, rank_candidates
 
 STATE_DIR = Path.home() / ".local" / "share" / "yt-music-playlist"
 AUTH_FILE = STATE_DIR / "browser.json"
@@ -444,20 +444,24 @@ def _find_artist_ids(client, artist: str) -> list[str]:
             if r.get("browseId") and artist_match(artist, [r.get("artist") or ""])[0] in ("primary", "close")]
 
 
-def catalog_candidates(client, query: str) -> list[dict[str, Any]]:
+def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict[str, Any]]:
     """Every track on the query artist's albums and singles (all artists whose
-    name matches, e.g. two "Max Cooper" channels). Slow on first use for a
-    big catalog (~100 releases, a few seconds in parallel); release lists are
-    cached for a week and album tracklists indefinitely in CATALOG_CACHE_FILE."""
+    name matches, e.g. two "Max Cooper" channels). A query without " - "
+    names no artist by itself: then `artists` (names already known to occur
+    in it) are used instead. Slow on first use for a big catalog (~100
+    releases, a few seconds in parallel); release lists are cached for a week
+    and album tracklists indefinitely in CATALOG_CACHE_FILE."""
     from concurrent.futures import ThreadPoolExecutor
 
     q_artist, _ = parse_query(query)
-    if not q_artist:
+    names = [q_artist] if q_artist else list(artists)
+    if not names:
         return []
     cache = _load_catalog_cache()
     now = time.time()
     release_ids: list[str] = []
-    for artist_id in _find_artist_ids(client, q_artist):
+    artist_ids = dict.fromkeys(i for name in names for i in _find_artist_ids(client, name))
+    for artist_id in artist_ids:
         cached = cache["artists"].get(artist_id)
         if cached and now - cached["fetched"] < CATALOG_TTL_SECONDS:
             release_ids += cached["releases"]
@@ -547,7 +551,10 @@ def resolve_candidates(client, query: str, limit: int = 5, album: str | None = N
 
     ranked = add(_search(client, query, "songs"))
     if deep or not verified():
-        ranked = add(catalog_candidates(client, query))
+        # For a dash-less query ("Tibetan Eclipse Thunder Bliss"), the artists
+        # to look through are those of results whose name the query contains.
+        named = list(dict.fromkeys(a for c in pool for a in c["artists"] if artist_in_query(query, a)))
+        ranked = add(catalog_candidates(client, query, named[:2]))
     if not verified():
         ranked = add(_search(client, query, "videos"))
     return ranked[:limit] if limit else ranked
