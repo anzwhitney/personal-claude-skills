@@ -12,8 +12,12 @@ A skill is a directory containing a `SKILL.md` file with instructions Claude loa
 
 ## Layout
 
+Skills live under `.claude/skills/`, so any clone of this repo, including a cloud Claude Code
+session's, loads them as project skills. Cloud sessions load them from the pushed branch they
+start on.
+
 ```
-skill-name/
+.claude/skills/skill-name/
   SKILL.md          # required: frontmatter + instructions
   scripts/           # optional: helper scripts the skill can run
   references/        # optional: docs the skill can read for extra detail
@@ -21,7 +25,7 @@ skill-name/
 
 Scripts' unit tests sit beside them as `scripts/test_*.py`. Run a skill's tests from its
 directory, e.g. for `yt-music-playlist` (no network needed):
-`~/.local/share/yt-music-playlist/venv/bin/python3 -m unittest discover -s scripts`.
+`cd .claude/skills/yt-music-playlist && ~/.local/share/yt-music-playlist/venv/bin/python3 -m unittest discover -s scripts`.
 
 `SKILL.md` frontmatter:
 
@@ -36,17 +40,17 @@ Instructions and steps go here.
 
 ## Installing
 
-Run `./install.sh` to symlink every skill in this repo into `~/.claude/skills/` (and to install the personal setup files — see below). It's idempotent: safe to re-run after adding or updating a skill, and it backs up any real files it would overwrite.
+Run `./install.sh` to symlink every skill in this repo's `.claude/skills/` into `~/.claude/skills/`, so they load in every project (and to install the personal setup files — see below). It's idempotent: safe to re-run after adding or updating a skill, and it backs up any real files it would overwrite.
 
 To scope a single skill to one project instead, symlink it directly into that project's `.claude/skills/`:
 
 ```bash
-ln -s ~/personal-claude-skills/some-skill some-project/.claude/skills/some-skill
+ln -s ~/personal-claude-skills/.claude/skills/some-skill some-project/.claude/skills/some-skill
 ```
 
 ## Adding a new skill
 
-1. Create a new directory at the repo root named for the skill.
+1. Create a new directory under `.claude/skills/` named for the skill.
 2. Add a `SKILL.md` with frontmatter (`name`, `description`) and clear step-by-step instructions.
 3. Keep instructions focused — link out to `references/` for background material Claude only needs occasionally.
 4. Test it locally before committing (`./install.sh`, restart Claude Code, invoke it).

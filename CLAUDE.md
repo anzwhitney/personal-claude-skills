@@ -13,9 +13,10 @@
     to avoid clobbering another agent's in-progress work.
 - The commit-as-you-go rule applies in full here — commit in small logical units
   as you work, never in one lump at the end. This repo grants no exception to it.
-- Skill directories are also symlinked into `~/.claude/skills/`, but the worktree
-  exception does NOT extend to them: an agent can test-run a skill from its
-  worktree-local copy, so skill changes follow the normal worktree rule.
+- Skills live in `.claude/skills/<skill-name>/`, and `install.sh` also symlinks
+  them into `~/.claude/skills/`, but the worktree exception does NOT extend to
+  them: an agent can test-run a skill from its worktree-local copy, so skill
+  changes follow the normal worktree rule.
 
 # Feedback on skills
 - Feedback on a skill in this repo (it misled you, lacked something, or a script

@@ -21,11 +21,14 @@ reference docs below. Every command in this workflow invokes the shared skill's
 (`~/.local/share/ketamine-playlist`) comes from `protocol.json`'s own `exclude_dir` field, so it
 never needs to be passed separately.
 
-Define these once per session:
+Define these once per session. When this skill loads, you're given its base directory (the
+directory holding this `SKILL.md`); the shared skill is its sibling, wherever both are
+installed (symlinked into the user skills dir locally, the clone's `.claude/skills/` in a cloud session):
 ```
-PY=~/.local/share/yt-music-playlist/venv/bin/python3
-ENGINE=~/.claude/skills/yt-music-playlist/scripts/build_playlist.py
-KTM=~/.claude/skills/ketamine-infusion-playlist
+KTM=<this skill's base directory>
+YTM=$KTM/../yt-music-playlist
+ENGINE=$YTM/scripts/build_playlist.py
+PY=${YTM_PY:-~/.local/share/yt-music-playlist/venv/bin/python3}
 ```
 If the shared venv doesn't exist yet, create it and install the shared skill's
 `requirements.txt` **and `requirements-audio.txt`** first (see `yt-music-playlist`'s
@@ -57,7 +60,7 @@ feature cache, but can't analyze new ones.
 ## Workflow
 
 1. **Preflight.** Ensure the shared venv exists and `ytmusicapi` is installed. Run
-   `$PY $(dirname $ENGINE)/setup_auth.py` — it verifies existing auth with a live search, or
+   `$PY $YTM/scripts/setup_auth.py` — it verifies existing auth with a live search, or
    walks the user through capturing browser headers if none exists yet or the existing ones are
    stale. (Auth is account-level and shared with any other playlist skill built on
    `yt-music-playlist`.)
@@ -95,12 +98,12 @@ feature cache, but can't analyze new ones.
    resolves wrongly): every resolution is checked against them. To pick
    between versions (album vs compilation, edit, live), or to sanity-check a track's vocal
    status before committing it, audition candidates with
-   `$PY $(dirname $ENGINE)/search_tracks.py -n 5 "Artist - Title"` (add `--deep` to list every
+   `$PY $YTM/scripts/search_tracks.py -n 5 "Artist - Title"` (add `--deep` to list every
    release carrying the title). Pin the one you want as
    `{"query": "Artist - Title", "videoId": "..."}` in the plan.
 
    **Use the audio analysis while curating**, since the protocol cares how tracks *feel*:
-   - `$PY $(dirname $ENGINE)/analyze_tracks.py "Artist - Title" ...` shows voice%, arousal
+   - `$PY $YTM/scripts/analyze_tracks.py "Artist - Title" ...` shows voice%, arousal
      (energy, 1-9), relaxed, loudness, start>end level, bpm, key and styles for candidates.
    - **Build** should climb in arousal across its ~26 minutes, gradually and without big steps.
      **Peak** holds the highest arousal. **Wind-down** steps back down.
