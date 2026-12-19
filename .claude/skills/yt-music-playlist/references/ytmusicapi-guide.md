@@ -37,7 +37,31 @@ This venv, the auth below and the lyrics cache (`vocal-detection.md`) are shared
 built on top of this one (auth is account-level, not specific to any one playlist protocol).
 No-reuse tracking is opt-in and per-consumer when used; see `exclude-lists.md`.
 
-## Auth (browser-headers method)
+### Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `YTM_STATE_DIR` | `~/.local/share/yt-music-playlist` | Disposable per-machine state: auth files, `catalog-cache.json`, audio `models/` and `audio-tmp/`. |
+| `YTM_DATA_DIR` | `$YTM_STATE_DIR` | Durable data: `lyrics-cache.json`, `audio-features.json`, `audio-embeddings.json`, `voice-verdicts.json`. |
+| `YTM_PY` | `~/.local/share/yt-music-playlist/venv/bin/python3` | The python consuming skills run scripts with. |
+| `YTM_READ_AUTH` | unset | `browser` makes reads use the browser auth file too. A temporary debugging hatch; normally unneeded. |
+
+## Reads need no login
+
+Every read (search, artist and album catalog, watch playlists, lyrics, `get_song`, and
+`get_playlist` on public or unlisted playlists) goes through an **unauthenticated**
+`YTMusic()` client (`ytm.get_reader()`). So `search_tracks.py`, `analyze_tracks.py`, `--show`,
+`--check-availability` and every `--dry-run` work without any credentials. Two things
+unauthenticated reads lack: `setVideoId` (it comes back `None`) and the account's own
+playlists (`get_library_playlists`), so live edits and `--list-playlists` go through the
+writer (`ytm.get_writer()`), which needs the auth below.
+
+A **private** playlist can't be read at all this way: `--show`, `--sync`, `--finalize` and
+`--check-availability` on one stop with "can't read playlist … without logging in". Keep the
+skill's playlists unlisted (the default `privacy_status`); locally, `YTM_READ_AUTH=browser`
+reads a private one.
+
+## Auth for writes (browser-headers method)
 
 `ytmusicapi.setup(filepath=...)` (wrapped by `scripts/setup_auth.py`) prompts the user to
 paste request headers copied from music.youtube.com in the browser and writes them to a JSON

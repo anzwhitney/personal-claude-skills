@@ -4,41 +4,139 @@ Holds the shared runtime-state paths (auth file, lyrics cache), and small
 wrappers around ytmusicapi used by the other scripts. Nothing in here is a
 CLI entrypoint on its own.
 
-Auth and the lyrics cache are account-level, not specific to any one
-playlist protocol, so they live in a shared state dir used by every
-consumer of this skill. Exclude lists (which playlists/tracks not to
-reuse) are protocol-specific, so callers pass in their own `exclude_dir`
-rather than this module hard-coding one.
+Two directories, both overridable by environment variable:
+- STATE_DIR ($YTM_STATE_DIR, default ~/.local/share/yt-music-playlist):
+  disposable, per-machine state -- auth files, the catalog cache, audio
+  models and scratch downloads.
+- DATA_DIR ($YTM_DATA_DIR, default STATE_DIR): durable data worth keeping
+  and sharing between machines -- the lyrics cache and the audio feature,
+  embedding and voice-verdict caches.
+
+Reads (search, lookups, lyrics, playlists) go through an unauthenticated
+ytmusicapi client: get_reader(). Only playlist writes need credentials:
+get_writer(). Exclude lists (which playlists/tracks not to reuse) are
+protocol-specific, so callers pass in their own `exclude_dir` rather than
+this module hard-coding one.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from match import ambiguity_note, artist_in_query, artist_match, match_track, parse_duration, parse_query, rank_candidates
 
-STATE_DIR = Path.home() / ".local" / "share" / "yt-music-playlist"
+
+def default_state_dir(env: Mapping[str, str] = os.environ) -> Path:
+    return Path(env.get("YTM_STATE_DIR") or Path.home() / ".local" / "share" / "yt-music-playlist").expanduser()
+
+
+def default_data_dir(env: Mapping[str, str] = os.environ, state_dir: Path | None = None) -> Path:
+    return Path(env["YTM_DATA_DIR"]).expanduser() if env.get("YTM_DATA_DIR") else (state_dir or default_state_dir(env))
+
+
+STATE_DIR = default_state_dir()
+DATA_DIR = default_data_dir(state_dir=STATE_DIR)
 AUTH_FILE = STATE_DIR / "browser.json"
-LYRICS_CACHE_FILE = STATE_DIR / "lyrics-cache.json"
+LYRICS_CACHE_FILE = DATA_DIR / "lyrics-cache.json"
 
 
 def ensure_state_dir() -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
 
 
-def get_client():
-    """Return an authenticated YTMusic client, or raise a clear error."""
+def ensure_data_dir() -> None:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def get_reader():
+    """An unauthenticated YTMusic client for every read: search, artist and
+    album lookups, watch playlists, lyrics, get_song and get_playlist (public
+    and unlisted ids). Constructing it makes no network call.
+
+    YTM_READ_AUTH=browser reads with the browser-cookie auth file instead, a
+    temporary escape hatch for debugging a read that behaves differently
+    logged in."""
     from ytmusicapi import YTMusic
 
+    if os.environ.get("YTM_READ_AUTH") == "browser" and AUTH_FILE.exists():
+        return YTMusic(str(AUTH_FILE))
+    return _reader_class()()
+
+
+class PlaylistUnreadable(LookupError):
+    """A playlist that an unauthenticated read can't see."""
+
+
+_READER_CLASS = None
+
+
+def _reader_class():
+    """YTMusic whose get_playlist says plainly when a playlist can't be read
+    without logging in, instead of ytmusicapi's KeyError from an empty page.
+    YouTube Music serves anonymous reads only public and unlisted playlists."""
+    global _READER_CLASS
+    if _READER_CLASS is None:
+        from ytmusicapi import YTMusic
+
+        class Reader(YTMusic):
+            def get_playlist(self, playlistId, *args, **kwargs):  # noqa: N803 - ytmusicapi's name
+                try:
+                    return super().get_playlist(playlistId, *args, **kwargs)
+                except KeyError:
+                    raise PlaylistUnreadable(
+                        f"can't read playlist {playlistId} without logging in: it's private or doesn't "
+                        "exist. Reads are unauthenticated, so they see only public and unlisted "
+                        "playlists; make it unlisted (or, locally, set YTM_READ_AUTH=browser).") from None
+
+        _READER_CLASS = Reader
+    return _READER_CLASS
+
+
+# Back-compat alias: every read is unauthenticated now.
+get_client = get_reader
+
+
+class BrowserWriter:
+    """Playlist writes through ytmusicapi with browser-cookie auth.
+
+    Exposes only what the engine writes with, plus the authenticated
+    playlist read that live edits need (setVideoId, the per-item handle for
+    removing a track, is None in unauthenticated reads)."""
+
+    def __init__(self, auth_file: Path | str) -> None:
+        from ytmusicapi import YTMusic
+
+        self.yt = YTMusic(str(auth_file))
+
+    def get_library_playlists(self, limit=None):
+        return self.yt.get_library_playlists(limit=limit)
+
+    def get_playlist(self, playlist_id: str, limit=None):
+        return self.yt.get_playlist(playlist_id, limit=limit)
+
+    def create_playlist(self, title: str, description: str, privacy_status: str = "UNLISTED"):
+        return self.yt.create_playlist(title=title, description=description, privacy_status=privacy_status)
+
+    def add_playlist_items(self, playlist_id: str, videoIds: list[str], duplicates: bool = True):
+        return self.yt.add_playlist_items(playlist_id, videoIds=videoIds, duplicates=duplicates)
+
+    def remove_playlist_items(self, playlist_id: str, videos: list[dict[str, str]]):
+        return self.yt.remove_playlist_items(playlist_id, videos)
+
+
+def get_writer():
+    """The client for playlist writes (create, add, remove) and listing the
+    account's own playlists. Raises a clear error if no credentials exist."""
     if not AUTH_FILE.exists():
         raise FileNotFoundError(
-            f"No auth file at {AUTH_FILE}. Run scripts/setup_auth.py first."
+            f"No auth file at {AUTH_FILE}. Playlist writes need credentials: run scripts/setup_auth.py first."
         )
-    return YTMusic(str(AUTH_FILE))
+    return BrowserWriter(AUTH_FILE)
 
 
 
@@ -316,7 +414,7 @@ def load_lyrics_cache() -> dict[str, bool]:
 
 
 def save_lyrics_cache(cache: dict[str, bool]) -> None:
-    ensure_state_dir()
+    ensure_data_dir()
     LYRICS_CACHE_FILE.write_text(json.dumps(cache, indent=2, ensure_ascii=False) + "\n")
 
 

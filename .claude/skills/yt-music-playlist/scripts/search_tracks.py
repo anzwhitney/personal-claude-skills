@@ -32,7 +32,7 @@ import json
 import sys
 
 from match import parse_duration
-from ytm import get_client, resolve_candidates, resolve_entry
+from ytm import get_reader, resolve_candidates, resolve_entry
 
 KEYS = ("query", "videoId", "title", "artist", "artists", "album", "duration_seconds", "matched_filter", "match")
 
@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument("--duration", help='duration hint, "m:ss" or seconds')
     args = parser.parse_args()
 
-    client = get_client()
+    client = get_reader()
     duration = parse_duration(args.duration)
 
     if args.limit == 1 and not args.deep:
