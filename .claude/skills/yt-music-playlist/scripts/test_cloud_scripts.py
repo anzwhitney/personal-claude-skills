@@ -99,6 +99,11 @@ class PreflightTest(unittest.TestCase):
         self.assertIn(f"data root {root} (pulled)", out)
         self.assertTrue((root / "new.json").exists())
 
+        git("switch", "-q", "-c", "claude/session-x", cwd=root)
+        out = self.run_preflight()
+        self.assertIn("switched from claude/session-x to main", out)
+        self.assertIn(f"data root {root} (pulled)", out)
+
 
 if __name__ == "__main__":
     unittest.main()
