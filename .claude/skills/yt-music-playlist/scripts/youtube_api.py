@@ -40,6 +40,8 @@ UNIT_COSTS = {"list": 1, "insert": 50, "update": 50, "delete": 50}
 # The edit ops plan_sync_ops() produces, by the API call each one makes.
 OP_CALLS = {"insert": "insert", "delete": "delete", "move": "update"}
 QUOTA_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
+# OAuth refresh errors about the client itself rather than the refresh token.
+CLIENT_ERRORS = {"invalid_client", "unauthorized_client", "deleted_client", "disabled_client"}
 INSERT_ATTEMPTS = 3
 
 
@@ -139,6 +141,13 @@ class DataApiWriter:
             resp = self.session.request(method, f"{API_BASE}/{resource}", params=params, json=body)
         except Exception as exc:  # noqa: BLE001 - e.g. RefreshError on a revoked token
             if type(exc).__name__ == "RefreshError":
+                code = str(exc.args[0] if exc.args else "").partition(":")[0]
+                if code in CLIENT_ERRORS:
+                    raise CredentialsError(
+                        f"Google rejected the OAuth client ({code}: its secret was changed, or the client was "
+                        "deleted or disabled). Download the client's current JSON from the Google Cloud console, "
+                        "re-run `setup_auth.py --google` with it locally, and update "
+                        f"${CREDENTIALS_ENV} where it's set.") from None
                 raise CredentialsError(
                     "Google rejected the refresh token (invalid_grant: revoked, expired after 6 months "
                     "unused, or a Testing-mode app's 7-day limit). Re-run `setup_auth.py --google` locally "

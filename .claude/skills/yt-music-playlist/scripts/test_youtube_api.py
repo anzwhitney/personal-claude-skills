@@ -159,6 +159,16 @@ class ErrorsTest(unittest.TestCase):
         with self.assertRaisesRegex(youtube_api.CredentialsError, "setup_auth.py --google"):
             DataApiWriter(session).delete("x")
 
+    def test_bad_client_secret_is_not_called_a_revoked_token(self):
+        # google-auth's args for this error, as captured live
+        RefreshError = type("RefreshError", (Exception,), {})
+        session = mock.Mock()
+        session.request.side_effect = RefreshError("invalid_client: The provided client secret is invalid.",
+                                                   "invalid_client")
+        with self.assertRaisesRegex(CredentialsError, "rejected the OAuth client") as ctx:
+            DataApiWriter(session).delete("x")
+        self.assertNotIn("refresh token", str(ctx.exception))
+
 
 class EstimateTest(unittest.TestCase):
     def test_units(self):
