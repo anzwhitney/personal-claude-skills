@@ -146,9 +146,9 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 | Operation | Units |
 |---|---|
 | `--list-playlists` | 1 per 50 playlists |
-| create, 15 tracks (1 playlist + 15 inserts + 1 verify list) | ~801 |
-| sync, diff-based, k tracks changed | ~100·k + 50 per move + 1 (≈ 400–500 for k = 4) |
-| sync, `--full-replace` (15 → 15) | ~1,501 |
+| create, 15 tracks (1 playlist + 15 inserts + 1–2 verify lists) | ~802 |
+| sync, diff-based, k tracks changed | ~100·k + 50 per move + 2–3 (≈ 400–500 for k = 4) |
+| sync, `--full-replace` (15 → 15) | ~1,502 |
 | finalize, add-exclude, dry-runs, search, lyrics, `--show` | 0 |
 | prune-unavailable | 50 per removed track |
 

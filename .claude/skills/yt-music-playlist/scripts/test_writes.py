@@ -270,14 +270,14 @@ class WritesTest(Base):
 
         rc, out = self.sync(no_writer, live, ["aaaaaaaaaa1", "dddddddddd4", "cccccccccc3"], dry_run=True)
         self.assertEqual(rc, 0, out)
-        self.assertIn("A live sync would apply 2 edit(s), ~101 (~1% of 10,000/day) Data API units", out)
+        self.assertIn("A live sync would apply 2 edit(s), ~102 (~1% of 10,000/day) Data API units", out)
         self.assertIn("remove  Max Cooper - Four Tones Reflected [bbbbbbbbbb2]", out)
         self.assertIn("insert  Nils Frahm - Says [dddddddddd4] at 2", out)
 
-    def test_sync_dry_run_estimate_equals_ops_times_50_plus_list(self):
+    def test_sync_dry_run_estimate_equals_ops_times_50_plus_lists(self):
         live = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]
         rc, out = self.sync(None, live, ["cccccccccc3", "aaaaaaaaaa1", "bbbbbbbbbb2"], dry_run=True)
-        self.assertIn("would apply 1 edit(s), ~51 ", out)
+        self.assertIn("would apply 1 edit(s), ~52 ", out)
 
     def test_full_replace(self):
         live = ["aaaaaaaaaa1", "bbbbbbbbbb2"]

@@ -930,6 +930,10 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
     return 0
 
 
+# A sync lists the playlist once to plan and at least once to verify.
+SYNC_LISTS = 2
+
+
 def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[str, str],
                     full_replace: bool) -> None:
     """What a live sync would do, and its Data API cost."""
@@ -937,7 +941,7 @@ def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[st
         print("\n(YTM_WRITER=browser: a live sync removes and re-adds every track; what follows is "
               "what the Data API writer would do.)")
     if full_replace:
-        units = UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target) + UNIT_COSTS["list"]
+        units = UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target) + SYNC_LISTS * UNIT_COSTS["list"]
         print(f"\nA live --full-replace sync would remove {len(current_items)} and add {len(target)} "
               f"track(s): ~{quota_note(units)} Data API units.")
         return
@@ -945,7 +949,7 @@ def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[st
     if not ops:
         print("\nThe live playlist already matches the plan: a sync would change nothing.")
         return
-    print(f"\nA live sync would apply {len(ops)} edit(s), ~{quota_note(estimate_units(ops, lists=1))} "
+    print(f"\nA live sync would apply {len(ops)} edit(s), ~{quota_note(estimate_units(ops, lists=SYNC_LISTS))} "
           "Data API units:")
     for op in ops:
         print(f"  {describe(op, names)}")
