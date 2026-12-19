@@ -32,8 +32,12 @@ removed:
 entirely (empty exclude set) and `--finalize`/`--add-exclude`/etc. are simply unavailable
 (they error if invoked without one, since there'd be nowhere to write).
 
-The exclude-dir can come from either **`--exclude-dir DIR`** on the command line, or a
-**`--protocol`'s own `"exclude_dir"`** field (see `protocol-config.md`) — the CLI flag wins if
-both are given. Baking `exclude_dir` into a protocol lets a consuming skill (e.g.
+The exclude-dir comes from, in order: **`--exclude-dir DIR`** on the command line; a
+**`--protocol`'s `"data_subdir"`** inside the private data repo (`data-repo.md`), when that repo
+is found; or the **`--protocol`'s `"exclude_dir"`**, a per-machine path (see
+`protocol-config.md`). Plan runs and `--list-exclude-tracks` print the path and which source it
+came from. In a cloud session without the data repo, live writes that would use a protocol's
+per-machine `exclude_dir` are refused (exit 2): they'd silently reuse tracks, or lose the edit
+with the VM. Baking `exclude_dir` into a protocol lets a consuming skill (e.g.
 ketamine-infusion-playlist) always get no-reuse tracking just by passing `--protocol`, without
 repeating `--exclude-dir` on every invocation.

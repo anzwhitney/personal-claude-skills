@@ -15,6 +15,8 @@ import ytm
 from test_resolve import FakeClient, song
 
 HOME_STATE = Path.home() / ".local" / "share" / "yt-music-playlist"
+# Keep a real data repo (a sibling of this checkout, or in ~) out of these tests.
+NO_DATA_REPO = {"YTM_DATA_REPO_NAME": "no-such-data-repo-for-tests"}
 SONGS = [song("hOpEhOpE123", "Max Cooper", "Hope", "Emergence", 301)]
 
 
@@ -34,7 +36,7 @@ class DirsTest(unittest.TestCase):
         reload_with_env(None)
 
     def test_defaults_are_unchanged(self):
-        y, a = reload_with_env({"HOME": str(Path.home())})
+        y, a = reload_with_env({**NO_DATA_REPO, "HOME": str(Path.home())})
         self.assertEqual(y.STATE_DIR, HOME_STATE)
         self.assertEqual(y.DATA_DIR, HOME_STATE)
         self.assertEqual(y.AUTH_FILE, HOME_STATE / "browser.json")
@@ -44,7 +46,7 @@ class DirsTest(unittest.TestCase):
         self.assertEqual(a.MODELS_DIR, HOME_STATE / "models")
 
     def test_env_overrides(self):
-        y, a = reload_with_env({"HOME": str(Path.home()), "YTM_STATE_DIR": "/s", "YTM_DATA_DIR": "/d"})
+        y, a = reload_with_env({**NO_DATA_REPO, "HOME": str(Path.home()), "YTM_STATE_DIR": "/s", "YTM_DATA_DIR": "/d"})
         self.assertEqual((y.STATE_DIR, y.DATA_DIR), (Path("/s"), Path("/d")))
         self.assertEqual(y.AUTH_FILE, Path("/s/browser.json"))
         self.assertEqual(y.CATALOG_CACHE_FILE, Path("/s/catalog-cache.json"))
@@ -55,7 +57,7 @@ class DirsTest(unittest.TestCase):
         self.assertEqual((a.MODELS_DIR, a.AUDIO_TMP_DIR), (Path("/s/models"), Path("/s/audio-tmp")))
 
     def test_data_dir_follows_state_dir(self):
-        y, _ = reload_with_env({"HOME": str(Path.home()), "YTM_STATE_DIR": "/s"})
+        y, _ = reload_with_env({**NO_DATA_REPO, "HOME": str(Path.home()), "YTM_STATE_DIR": "/s"})
         self.assertEqual(y.DATA_DIR, Path("/s"))
 
 

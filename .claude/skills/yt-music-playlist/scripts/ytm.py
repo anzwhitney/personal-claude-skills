@@ -8,9 +8,11 @@ Two directories, both overridable by environment variable:
 - STATE_DIR ($YTM_STATE_DIR, default ~/.local/share/yt-music-playlist):
   disposable, per-machine state -- auth files, the catalog cache, audio
   models and scratch downloads.
-- DATA_DIR ($YTM_DATA_DIR, default STATE_DIR): durable data worth keeping
-  and sharing between machines -- the lyrics cache and the audio feature,
-  embedding and voice-verdict caches.
+- DATA_DIR ($YTM_DATA_DIR): durable data worth keeping and sharing between
+  machines -- the lyrics cache and the audio feature, embedding and
+  voice-verdict caches. Defaults to <data root>/yt-music-playlist when the
+  private data repo is found (data_root(); see references/data-repo.md),
+  else STATE_DIR ("legacy mode").
 
 Reads (search, lookups, lyrics, playlists) go through an unauthenticated
 ytmusicapi client: get_reader(). Only playlist writes need credentials:
@@ -37,12 +39,65 @@ def default_state_dir(env: Mapping[str, str] = os.environ) -> Path:
     return Path(env.get("YTM_STATE_DIR") or Path.home() / ".local" / "share" / "yt-music-playlist").expanduser()
 
 
-def default_data_dir(env: Mapping[str, str] = os.environ, state_dir: Path | None = None) -> Path:
-    return Path(env["YTM_DATA_DIR"]).expanduser() if env.get("YTM_DATA_DIR") else (state_dir or default_state_dir(env))
+# --- The private data repo ---
+# Personal data (exclude lists, plans, caches) lives in a separate private
+# git repo, never in this public one. Its root carries a marker file.
+DEFAULT_DATA_REPO_NAME = "personal-playlist-data"
+DATA_ROOT_MARKER = ".ytm-data-root"
+DATA_SUBDIR = "yt-music-playlist"
+
+
+class DataRootError(RuntimeError):
+    """$YTM_DATA_ROOT points somewhere that isn't a data root."""
+
+
+def skills_repo_root(start: Path | None = None) -> Path | None:
+    """The git checkout holding this file (a .git dir, or a worktree's .git
+    file), following symlinks such as ~/.claude/skills/<skill>."""
+    here = (start or Path(__file__)).resolve()
+    for d in (here, *here.parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
+def find_data_root(env: Mapping[str, str] = os.environ, start: Path | None = None,
+                   home: Path | None = None) -> Path | None:
+    """The data repo's root: the first of these holding DATA_ROOT_MARKER.
+      1. $YTM_DATA_ROOT (must carry the marker, else DataRootError);
+      2. <parent of the skills repo>/<name>, i.e. a sibling clone (local
+         checkouts and worktrees; multi-repo cloud sessions);
+      3. ~/<name>;
+    where <name> is $YTM_DATA_REPO_NAME or "personal-playlist-data". None
+    means legacy mode: data stays in the old per-machine paths."""
+    explicit = env.get("YTM_DATA_ROOT")
+    if explicit:
+        root = Path(explicit).expanduser()
+        if not (root / DATA_ROOT_MARKER).is_file():
+            raise DataRootError(f"YTM_DATA_ROOT={explicit} has no {DATA_ROOT_MARKER} marker file; "
+                                "point it at the data repo's root (see references/data-repo.md)")
+        return root
+    name = env.get("YTM_DATA_REPO_NAME") or DEFAULT_DATA_REPO_NAME
+    candidates = []
+    repo = skills_repo_root(start)
+    if repo is not None:
+        candidates.append(repo.parent / name)
+    candidates.append((home or Path.home()) / name)
+    return next((c for c in candidates if (c / DATA_ROOT_MARKER).is_file()), None)
+
+
+def default_data_dir(env: Mapping[str, str] = os.environ, state_dir: Path | None = None,
+                     data_root: Path | None = None) -> Path:
+    if env.get("YTM_DATA_DIR"):
+        return Path(env["YTM_DATA_DIR"]).expanduser()
+    if data_root is not None:
+        return data_root / DATA_SUBDIR
+    return state_dir or default_state_dir(env)
 
 
 STATE_DIR = default_state_dir()
-DATA_DIR = default_data_dir(state_dir=STATE_DIR)
+DATA_ROOT = find_data_root()
+DATA_DIR = default_data_dir(state_dir=STATE_DIR, data_root=DATA_ROOT)
 AUTH_FILE = STATE_DIR / "browser.json"
 LYRICS_CACHE_FILE = DATA_DIR / "lyrics-cache.json"
 
@@ -53,6 +108,17 @@ def ensure_state_dir() -> None:
 
 def ensure_data_dir() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def data_root() -> Path | None:
+    """The private data repo's root, or None (legacy mode)."""
+    return DATA_ROOT
+
+
+def plans_dir(subdir: str = DATA_SUBDIR) -> Path:
+    """Where a skill keeps its plan files: <data root>/<subdir>/plans, or
+    /tmp in legacy mode."""
+    return DATA_ROOT / subdir / "plans" if DATA_ROOT is not None else Path("/tmp")
 
 
 def get_reader():

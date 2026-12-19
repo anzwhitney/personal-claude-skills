@@ -17,9 +17,13 @@ skill, which does all the mechanical work (auth, track search/resolution, timeli
 playlist create/show/sync/finalize). This skill contributes no code of its own — only
 `protocol.json` (the fixed phase/diversity/vocal-policy/exclude-dir config) and the curation
 reference docs below. Every command in this workflow invokes the shared skill's
-`build_playlist.py` with `--protocol protocol.json`; the exclude-dir for no-reuse tracking
-(`~/.local/share/ketamine-playlist`) comes from `protocol.json`'s own `exclude_dir` field, so it
-never needs to be passed separately.
+`build_playlist.py` with `--protocol protocol.json`; the exclude lists for no-reuse tracking
+come from `protocol.json` too (its `data_subdir` in the user's private data repo, else the
+legacy per-machine `exclude_dir`), so they never need to be passed separately. Every plan run
+prints which exclude lists it used.
+
+Personal data (exclude lists, session plans, voice verdicts, audio caches) lives in a private
+data repo, never in the skills repo; see the shared skill's `references/data-repo.md`.
 
 Define these once per session. When this skill loads, you're given its base directory (the
 directory holding this `SKILL.md`); the shared skill is its sibling, wherever both are
@@ -29,7 +33,12 @@ KTM=<this skill's base directory>
 YTM=$KTM/../yt-music-playlist
 ENGINE=$YTM/scripts/build_playlist.py
 PY=${YTM_PY:-~/.local/share/yt-music-playlist/venv/bin/python3}
+DATAREPO=$YTM/scripts/datarepo.sh
+PLANS=$(PYTHONPATH=$YTM/scripts $PY -c 'import ytm; print(ytm.plans_dir("ketamine-infusion-playlist"))')
 ```
+Name the session's plan file `$PLANS/<YYYY-MM-DD>-<theme-slug>.json` (written `$PLAN` below;
+`$PLANS` is `/tmp` when there's no data repo). When resuming a session, use its existing plan
+file in `$PLANS`.
 If the shared venv doesn't exist yet, create it and install the shared skill's
 `requirements.txt` **and `requirements-audio.txt`** first (see `yt-music-playlist`'s
 `references/ytmusicapi-guide.md` and `references/audio-analysis.md`). This protocol uses audio
@@ -65,7 +74,14 @@ feature cache, but can't analyze new ones.
    YouTube Data API with the user's OAuth token. If it reports no credentials, the user runs
    the one-time setup in the shared skill's `references/ytmusicapi-guide.md`, "Google OAuth
    for playlist writes". (The credentials are account-level and shared with any other playlist
-   skill built on `yt-music-playlist`.)
+   skill built on `yt-music-playlist`.) Run `$DATAREPO pull` so this session sees the latest
+   exclude lists, plans and caches.
+
+   **Save to the data repo** with `$DATAREPO save "<what changed>"` after each live create or
+   sync, `--finalize`, `--add-exclude`/`--remove-exclude`, `--add-exclude-track`, `--mark-voice`,
+   and analysis runs that grew the caches; save dry-run pins once at the end of the turn. It
+   commits and pushes straight to the data repo's main branch, and is a no-op without a data
+   repo. If it exits 3 (a conflicting change elsewhere), tell the user; don't force anything.
 
 1b. **Check for unavailable tracks.** Run
    `$PY $ENGINE --protocol $KTM/protocol.json --check-availability`.
@@ -76,7 +92,7 @@ feature cache, but can't analyze new ones.
      and offer replacements, to be applied via `--sync` only with their approval.
 
 2. **Seed the playlist exclude-list (first run only).** If
-   `~/.local/share/ketamine-playlist/exclude-playlists.json` doesn't exist yet, run
+   `--list-exclude-tracks` shows the exclude lists' directory has no `exclude-playlists.json` yet, run
    `$PY $ENGINE --list-playlists`, show the user their library playlists, and ask which ones (if
    any) are prior ketamine-session playlists whose tracks should never be reused. Never add the
    candidate pools (see `protocol.json`'s `candidate_playlists`): they're collections of tracks
@@ -112,11 +128,11 @@ feature cache, but can't analyze new ones.
    - `--similar-to "<a track that worked>" CANDIDATES...` finds candidates that sound like
      known-good tracks from `references/curation-notes.md`. Use it when the user asks for a
      mood ("like the Beach session", "darker", "more water-like").
-   - Once a draft plan exists, `analyze_tracks.py --plan /tmp/ktm-plan.json --transitions`
+   - Once a draft plan exists, `analyze_tracks.py --plan $PLAN --transitions`
      shows each join's loudness, energy, tempo and key change, so tracks can be reordered or
      swapped before the dry-run.
    - Uncached tracks take ~15-30s each to analyze. Batch candidates into one call. Don't worry about resolving exact runtimes by hand — the next step checks
-   that mechanically. Write the plan to a JSON file, e.g. `/tmp/ktm-plan.json`:
+   that mechanically. Write the plan to `$PLAN`:
 
    Pick `<theme>` from the playlist's dominant texture or mood (e.g. "Water", "Thunderstorm",
    matching the style of past sessions in `curation-notes.md`), not a date — the user doesn't
@@ -140,7 +156,7 @@ feature cache, but can't analyze new ones.
    `vocal_ok` is optional — a list of queries (or videoIds) to manually clear if the automated
    vocal check flags a verified false positive.
 
-5. **Dry-run.** Run `$PY $ENGINE --protocol $KTM/protocol.json --plan /tmp/ktm-plan.json
+5. **Dry-run.** Run `$PY $ENGINE --protocol $KTM/protocol.json --plan $PLAN
    --dry-run`. It resolves every track and checks it against its query: a **MISMATCH** (wrong
    artist or title, e.g. another track by the same artist) is blocking, and the issue lists
    better candidates to pin. It drops any track not
@@ -171,13 +187,13 @@ feature cache, but can't analyze new ones.
    later syncs keep exactly these tracks. **It is deliberately NOT added
    to the exclude-list yet** — a successful create doesn't mean the user is done, since they
    need to listen to it first. Report the playlist URL and final timeline back to the user, and
-   tell them the next three steps.
+   tell them the next three steps. Then `$DATAREPO save "Create <title>"`.
 
 8. **Review.** The user listens. If they want to inspect the live playlist's current contents
    with videoIds, run `$PY $ENGINE --show PLAYLIST_ID`.
 
 9. **Sync edits.** If the user wants changes, edit the plan file and run
-   `$PY $ENGINE --protocol $KTM/protocol.json --sync PLAYLIST_ID --plan plan.json --dry-run` to
+   `$PY $ENGINE --protocol $KTM/protocol.json --sync PLAYLIST_ID --plan $PLAN --dry-run` to
    preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
    with the fewest edits (the dry-run lists them, at 50 Data API units each), without treating
    the playlist's own current tracks as already-used. Repeat steps 8-9 as needed. To add tracks
@@ -189,6 +205,8 @@ feature cache, but can't analyze new ones.
     `$PY $ENGINE --protocol $KTM/protocol.json --finalize PLAYLIST_ID`. This is the only step
     that records the playlist in the exclude-list so its tracks aren't reused in a future
     session. Do not finalize on the user's behalf just because a create or sync succeeded.
+    Then `$DATAREPO save "Finalize <title>"`. A playlist id argument may also be the
+    playlist's share URL.
 
 11. **Optional follow-up.** If the user mentions standout tracks or things that didn't work
     after a session, append a short note to `references/curation-notes.md` for next time (and
