@@ -66,6 +66,28 @@ do the full analysis. `datarepo.sh save` sends it. To get tracks analysed ahead 
 candidate pools. Tracks already analysed or queued are skipped. `YTM_AUDIO_QUEUE=0` turns
 automatic queueing off; without a data repo nothing is queued.
 
+**The home worker** (`scripts/home/worker.py`) works through that queue, and through any track
+cached only as a preview. Install it once on a Mac at home, from the main checkout:
+
+```bash
+bash ~/personal-claude-skills/.claude/skills/yt-music-playlist/scripts/home/install_worker.sh
+```
+
+- A launchd job checks the data repo every minute while the Mac is awake, logged in and **on AC
+  power**. Unplugging stops it after the current track.
+- Order: tracks queued by a session, then cached previews, then those queued ahead. It pushes the
+  first result at once and then every 5 tracks (about 10-25 s per track).
+- Limits: 40 tracks a run, 200 a day, 5 s between downloads, nothing over 30 minutes. A failed
+  track is retried after 6 hours, 3 times at most. A bot check at home pauses it for 6 hours.
+- It has its own clone in `~/.local/share/yt-music-playlist/worker/`; your checkout gets the
+  results with `datarepo.sh pull` (preflight does that).
+- It runs whatever the main checkout has, so keep that on `main` and up to date.
+- `worker.py --status` shows what's waiting and what failed. `worker.py --retry-failed` forgets
+  failures, e.g. after upgrading yt-dlp. Log: `~/Library/Logs/yt-music-playlist-worker.log`.
+  Remove it with `install_worker.sh --uninstall`.
+- It isn't tied to launchd: on an x86_64 Linux machine (or WSL2), run `worker.py` from cron or a
+  systemd timer (untested).
+
 **The analysed library:** `analyze_tracks.py --library --protocol P` lists every track that has
 a full analysis and isn't used by a finalized playlist or banned, by rising arousal, with its
 length and videoId. They need no download, so all checks work on them in any session. It also

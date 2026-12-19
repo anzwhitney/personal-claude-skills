@@ -182,15 +182,19 @@ def load_vectors(video_id: str) -> dict[str, Any] | None:
 
 
 def _store(video_id: str, features: dict[str, Any], vectors: dict[str, Any]) -> None:
-    import numpy as np
-
     cache = load_features_cache()
     cache[video_id] = features
     _save_per_line(FEATURES_CACHE_FILE, cache)
     embs = _load_json(EMBEDDINGS_CACHE_FILE)
-    embs[video_id] = {k: base64.b64encode(np.asarray(v, dtype=np.float16).tobytes()).decode()
-                      for k, v in vectors.items()}
+    embs[video_id] = encode_vectors(vectors)
     _save_per_line(EMBEDDINGS_CACHE_FILE, embs)
+
+
+def encode_vectors(vectors: dict[str, Any]) -> dict[str, str]:
+    """Similarity vectors as the embeddings cache stores them."""
+    import numpy as np
+
+    return {k: base64.b64encode(np.asarray(v, dtype=np.float16).tobytes()).decode() for k, v in vectors.items()}
 
 
 def set_labels(labels: dict[str, str]) -> None:
@@ -466,6 +470,17 @@ class Analyzer:
 
         feats["duration"] = int(round(len(mono) / sr))
         return feats, {"effnet": emb.mean(axis=0), "styles": style_act}
+
+    def analyze_full(self, video_id: str, label: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+        """(features, similarity vectors) of the whole track, or an exception:
+        no preview fallback, and nothing is cached. For the home worker."""
+        AUDIO_TMP_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=AUDIO_TMP_DIR) as tmp:
+            feats, vectors = self.analyze_file(fetch_audio(video_id, Path(tmp)))
+        feats.update(source="full", analyzer_version=ANALYZER_VERSION)
+        if label:
+            feats["label"] = label
+        return feats, vectors
 
     def analyze(self, video_id: str, label: str | None = None, refresh: bool = False,
                 duration_seconds: int | None = None) -> dict[str, Any]:
