@@ -10,6 +10,9 @@
 # reading stale exclude lists. Never force-pushes. On a rebase conflict, save
 # aborts the rebase, keeps the local commit and exits 3.
 #
+# Cloud sessions check each repo out on a claude/... branch with no upstream.
+# Both commands first move such a checkout to the default branch.
+#
 # Both are no-ops in legacy mode (no data repo found). The data root comes
 # from ytm.data_root(), so there's one discovery rule.
 set -euo pipefail
@@ -34,9 +37,39 @@ in_rebase() {
 
 has_upstream() { git -C "$root" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; }
 
+# Move a claude/* checkout with no upstream to the remote's default branch, at
+# the same commit, so uncommitted edits carry over and the usual rebase catches
+# up. Leaves any other branch alone, and a claude/* branch with its own commits.
+use_default_branch() {
+  local cur def
+  cur="$(git -C "$root" symbolic-ref --quiet --short HEAD)" || return 0
+  case "$cur" in claude/*) ;; *) return 0 ;; esac
+  has_upstream && return 0
+  def="$(git -C "$root" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)[[:space:]]HEAD$|\1|p')" || def=""
+  if [ -z "$def" ] || ! git -C "$root" fetch --quiet origin "+refs/heads/$def:refs/remotes/origin/$def"; then
+    echo "data repo: on $cur, and couldn't fetch the remote's default branch" >&2
+    return 0
+  fi
+  if ! git -C "$root" merge-base --is-ancestor HEAD "origin/$def"; then
+    echo "data repo: $cur has commits that aren't on $def; not switching. Merge them into $def by hand." >&2
+    return 0
+  fi
+  if git -C "$root" show-ref --verify --quiet "refs/heads/$def"; then
+    git -C "$root" switch --quiet "$def" || return 0
+  else
+    git -C "$root" switch --quiet --no-track -c "$def" || return 0
+  fi
+  git -C "$root" config "branch.$def.remote" origin
+  git -C "$root" config "branch.$def.merge" "refs/heads/$def"
+  # A single-branch clone doesn't track the default branch until told to.
+  has_upstream || git -C "$root" remote set-branches --add origin "$def"
+  echo "data repo: switched from $cur to $def"
+}
+
 cmd="${1:-}"
 case "$cmd" in
   pull)
+    use_default_branch
     if ! has_upstream; then
       echo "data repo: $root has no upstream branch; not pulling" >&2
       exit 1
@@ -56,6 +89,7 @@ case "$cmd" in
     ;;
   save)
     msg="${2:?usage: datarepo.sh save \"<commit message>\"}"
+    use_default_branch
     if [ -n "$(git -C "$root" status --porcelain)" ]; then
       git -C "$root" add -A
       ident=()

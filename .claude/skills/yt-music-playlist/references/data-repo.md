@@ -59,6 +59,9 @@ What goes where:
   `--mark-voice`, or an analysis run that grew the caches. It commits everything, rebases onto
   the remote and pushes, **straight to the data repo's default branch**: it's single-user data,
   and a branch per session would leave the next session reading stale exclude lists.
+- Cloud sessions check the data repo out on a `claude/...` branch with no upstream. Both commands
+  first switch it to the default branch, keeping uncommitted edits. If that branch already has its
+  own commits they say so and don't switch; merge those by hand.
 - It never force-pushes. On a rebase conflict it aborts the rebase, keeps the local commit,
   names the conflicting files and exits 3; merge by hand in the data repo.
 

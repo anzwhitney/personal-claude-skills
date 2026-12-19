@@ -75,11 +75,10 @@ env vars are readable by anyone who can use it.
 3. **Setup script** (cached in the environment snapshot, so later sessions skip the install):
    ```bash
    #!/bin/bash
-   s=$(find / -maxdepth 6 -path '*/.claude/skills/yt-music-playlist/scripts/cloud/setup.sh' \
-         -not -path '/proc/*' 2>/dev/null | head -1)
-   [ -n "$s" ] && bash "$s" || true
+   bash /home/user/personal-claude-skills/.claude/skills/yt-music-playlist/scripts/cloud/setup.sh \
+     || echo "playlist setup.sh failed; preflight will retry it"
    ```
-   Once the clone path is known (first session: `pwd`), replace the `find` with it.
+   The `||` matters: a setup script that exits non-zero can stop the session from starting.
 4. **GitHub:** install the Claude GitHub App on `personal-playlist-data`
    (https://github.com/apps/claude/installations/new -> Only select repositories), unless GitHub
    is connected for all repositories. Leave the data repo's default branch unprotected so
@@ -121,6 +120,10 @@ Quota: see `ytmusicapi-guide.md`, "Quota". A typical session costs about 1,700-2
 ## Troubleshooting
 
 - **CONNECT 403** (`BLOCKED`): add the host to the environment's allowed domains.
+- **Blocked hosts that don't matter**: `www.google.com` (yt-dlp download attempts) and
+  `releases.astral.sh` (uv, which then gets Python another way). Don't allow them.
+- **Preflight says `venv or requirements missing` in a new session**: the environment's setup
+  script is missing or failed, or its snapshot wasn't used. Check part 2, step 3.
 - **`invalid_grant`**: the token was revoked, or expired after 6 months unused (or after 7
   days if the OAuth app is still in Testing). Locally: `setup_auth.py --google
   CLIENT_SECRET.json`, then `--print-env` (part 1 above), and update `YTM_GOOGLE_OAUTH_JSON`.
