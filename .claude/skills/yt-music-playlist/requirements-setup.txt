@@ -1,0 +1,2 @@
+# Only for the one-time Google OAuth consent (setup_auth.py --google), run locally.
+google-auth-oauthlib
