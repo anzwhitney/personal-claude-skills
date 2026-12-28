@@ -3,15 +3,7 @@
 Open feedback first. When a PR fixes an entry, it replaces the entry with a one-line pointer
 under **Resolved**; the full text stays in git history.
 
-From building a 146-track playlist out of a radio show's online archive, in a cloud session
-(2026-12-28). It worked; these are what slowed it down or had to be done outside the skill.
-
-- **`cloud.md` doesn't cover web research.** The documented allowlist blocks every ordinary site,
-  so each source needs an approval (and a second one here, because `www.` redirected to the bare
-  domain). The web-fetch agent obeys the same allowlist; WebSearch works without it. Opening the
-  environment fully would let code send `YTM_GOOGLE_OAUTH_JSON` anywhere. Consider documenting a
-  second environment with open access and no token or data repo, used by a helper session that
-  reports plain text back (not tried yet).
+No open feedback.
 
 ## Resolved
 
@@ -30,3 +22,5 @@ From building a 146-track playlist out of a radio show's online archive, in a cl
 - Nothing covered playlists too big for one day's quota (2026-12-28): #42.
 - No route from a published list of works and albums to videoIds (2026-12-28): #43, #44
   (`resolve_works.py`).
+- Web research was blocked in the `playlists` cloud environment (2026-12-28): #47 (a helper session
+  in a separate `research` environment, tried on a real playlist).
