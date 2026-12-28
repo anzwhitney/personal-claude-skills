@@ -99,11 +99,11 @@ them free of unplayable tracks.
   Zoë Keating tracks and show up as MISMATCH. Pick a different track rather than pinning.
 
 ## Do-not-use
-- Permanently disliked or ill-fitting tracks are tracked in
-  `~/.local/share/ketamine-playlist/exclude-tracks.json` (this skill's `--exclude-dir`), managed
-  via the shared skill's `build_playlist.py --exclude-dir ~/.local/share/ketamine-playlist
-  --add-exclude-track` / `--list-exclude-tracks` (checked automatically by every plan/dry-run) —
-  don't duplicate that list here in prose.
+- Permanently disliked or ill-fitting tracks are tracked in the exclude list that `protocol.json`
+  selects (in the private data repo when it's present). Manage it with the shared skill's
+  `build_playlist.py --protocol protocol.json --add-exclude-track` / `--list-exclude-tracks`,
+  without `--exclude-dir`, which would override that location. Every plan/dry-run checks it
+  automatically, so don't duplicate the list here in prose.
 
 ## General preferences
 - (add tempo preferences or other qualitative notes here as they come up)
