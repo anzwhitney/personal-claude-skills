@@ -13,3 +13,6 @@
 
 # Starting a coding task
 - Start each new coding task in a fresh worktree of the repo, on a new branch with a descriptive name — unless the current checkout is already a non-main branch whose name and history imply the new task continues that existing work, in which case keep working there.
+
+# Posting publicly
+- Never post anything publicly outside my own repos (issues, comments, reactions, PRs, discussions, forum posts) without my explicit approval of the exact text to post. Show me the text first and wait for a yes.
