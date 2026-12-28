@@ -6,13 +6,6 @@ under **Resolved**; the full text stays in git history.
 From building a 146-track playlist out of a radio show's online archive, in a cloud session
 (2026-12-28). It worked; these are what slowed it down or had to be done outside the skill.
 
-- **There's no route from a published track list to videoIds.** Classical listings give composer,
-  work, performers and album, with no "Artist - Title" to query, and each work is several
-  tracks. A throwaway script did it album first: search albums by album title plus main
-  performer, then match the work against that album's tracks by catalogue number (BWV, RV, ...),
-  key and opus number, rejecting conflicts. It found the album for 527 of 1,028 works and
-  confirmed tracks for 186 of those, mostly rejecting the rest because the album was a different
-  recording or volume. An album-first resolver would help any "make a playlist from this list".
 - **`cloud.md` doesn't cover web research.** The documented allowlist blocks every ordinary site,
   so each source needs an approval (and a second one here, because `www.` redirected to the bare
   domain). The web-fetch agent obeys the same allowlist; WebSearch works without it. Opening the
@@ -35,3 +28,5 @@ From building a 146-track playlist out of a radio show's online archive, in a cl
   (verified search, and videoIds from analysis go straight into plans).
 - Plan lookups ran one at a time with no progress shown (2026-12-28): #41.
 - Nothing covered playlists too big for one day's quota (2026-12-28): #42.
+- No route from a published list of works and albums to videoIds (2026-12-28): #43, #44
+  (`resolve_works.py`).
