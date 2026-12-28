@@ -405,11 +405,16 @@ def cmd_remove_pool(exclude_dir: str, protocol: dict, playlist_ids: list[str]) -
     return 2 if missing else 0
 
 
-def cmd_add_exclude(client, exclude_dir: str, playlist_ids: list[str], pool_ids: set[str] = frozenset()) -> int:
+def _refuse_pools(playlist_ids: list[str], pool_ids: set[str]) -> bool:
     pools = [pid for pid in playlist_ids if pid in pool_ids]
     if pools:
         print(f"Refusing: {', '.join(pools)} is a candidate pool, and excluding it would ban the tracks set "
               "aside to use (--remove-pool it first if it isn't one any more). Nothing was added.", file=sys.stderr)
+    return bool(pools)
+
+
+def cmd_add_exclude(client, exclude_dir: str, playlist_ids: list[str], pool_ids: set[str] = frozenset()) -> int:
+    if _refuse_pools(playlist_ids, pool_ids):
         return 2
     for pid in playlist_ids:
         playlist = client.get_playlist(pid, limit=1)
@@ -1195,7 +1200,9 @@ def cmd_prune_unavailable(client, playlist_ids: list[str], dry_run: bool, writer
     return 2 if unreadable else 0
 
 
-def cmd_finalize(client, exclude_dir: str, playlist_id: str) -> int:
+def cmd_finalize(client, exclude_dir: str, playlist_id: str, pool_ids: set[str] = frozenset()) -> int:
+    if _refuse_pools([playlist_id], pool_ids):
+        return 2
     playlist = client.get_playlist(playlist_id, limit=1)
     name = playlist.get("title", playlist_id)
     add_to_exclude_list(exclude_dir, playlist_id, name)
@@ -1288,12 +1295,12 @@ def main() -> int:
     # Every read is unauthenticated; commands that write build the writer
     # themselves, only when they're about to write.
     client = get_reader()
+    pool_ids = {p["id"] for p in candidate_pools(protocol, exclude_dir)}
 
     if args.list_playlists:
         return cmd_list_playlists()
     if args.add_exclude:
-        return cmd_add_exclude(client, exclude_dir, args.add_exclude,
-                               {p["id"] for p in candidate_pools(protocol, exclude_dir)})
+        return cmd_add_exclude(client, exclude_dir, args.add_exclude, pool_ids)
     if args.list_pools:
         return cmd_list_pools(candidate_pools(protocol, exclude_dir))
     if args.add_pool:
@@ -1323,7 +1330,7 @@ def main() -> int:
     if args.sync:
         return cmd_sync(client, args.sync, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=not args.no_pin, full_replace=args.full_replace)
     if args.finalize:
-        return cmd_finalize(client, exclude_dir, args.finalize)
+        return cmd_finalize(client, exclude_dir, args.finalize, pool_ids)
     return cmd_plan(client, args.plan, protocol, exclude_dir, args.dry_run, check_lyrics=not args.no_lyrics_check, check_audio=not args.no_audio_check, pin=not args.no_pin)
 
 

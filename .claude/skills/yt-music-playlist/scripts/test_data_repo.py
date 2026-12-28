@@ -164,6 +164,7 @@ class CandidatePoolsTest(WithDataRoot):
     def test_a_playlist_is_a_pool_or_excluded_never_both(self):
         self.run_main("--add-pool", self.A)
         self.assertEqual(self.run_main("--add-exclude", self.A, self.B)[0], 2)
+        self.assertEqual(self.run_main("--finalize", self.A)[0], 2)
         self.assertEqual(ytm.load_exclude_list(self.folder), [])
         self.run_main("--add-exclude", self.B)
         self.assertEqual(self.run_main("--add-pool", self.B)[0], 2)
