@@ -31,6 +31,9 @@ deletes the audio.
 It needs `requirements-audio.txt` installed in the venv. Skip it for plain metadata-driven
 requests: uncached tracks cost ~15-30s each.
 
+On a home machine, update yt-dlp before the first analysis of a session (takes about a second;
+see "Keeping yt-dlp current" in `references/audio-analysis.md`).
+
 - `analyze_tracks.py "Artist - Title" ...` prints a compact per-track table: voice%, arousal,
   relaxed, loudness, start>end level, bpm, Camelot key, top styles.
 - `--similar-to "Artist - Title" CANDIDATES...` ranks candidates by how alike they sound.

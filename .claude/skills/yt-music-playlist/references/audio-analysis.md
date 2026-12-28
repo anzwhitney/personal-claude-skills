@@ -23,8 +23,6 @@ The venv must be Python 3.13 or older (see `ytmusicapi-guide.md` "Install").
 - `essentia-tensorflow` is pinned to `2.1b6.dev1389`. It's the last release with cp39-cp313
   wheels for both macOS arm64 and linux x86_64; newer builds are cp314-only.
 - The `deno` extra of `yt-dlp` provides the JS runtime YouTube extraction now needs.
-- If downloads start failing (YouTube changes often), first run
-  `uv pip install --python <venv python> -U "yt-dlp[default,deno]"` (or the venv's `pip install -U ...`).
 - Models (~27MB) download and checksum themselves on first use into
   `~/.local/share/yt-music-playlist/models/`, verifying TLS against `certifi`'s CA bundle
   (python.org builds have none of their own) unless `SSL_CERT_FILE`/`SSL_CERT_DIR` is set.
@@ -33,6 +31,23 @@ The venv must be Python 3.13 or older (see `ytmusicapi-guide.md` "Install").
   `build_playlist.py` adds one "audio analysis unavailable" note giving the count.
   `analyze_tracks.py` prints the reason and exits 3. `--similar-to` needs the full install
   even for cached tracks, because it needs numpy.
+
+**Keeping yt-dlp current:** YouTube changes often, and an old yt-dlp stops working. Before the first
+analysis of a session on a home machine, run this from the skill's directory:
+
+```bash
+uv pip install --python ~/.local/share/yt-music-playlist/venv/bin/python \
+  --exclude-newer "7 days" -P yt-dlp -r requirements-audio.txt
+```
+
+- `--exclude-newer` skips releases less than a week old, so a bad one has time to be caught.
+  `-r requirements-audio.txt` keeps the essentia pin in force.
+- The home worker uses the same venv. If `pgrep -f home/worker.py` finds it running, wait for it to
+  finish first.
+- If downloads are already failing, the fix may be in a newer release: run it again without
+  `--exclude-newer`.
+- Tell the user if the yt-dlp version changed. If the update itself fails, carry on with the
+  installed version.
 
 **Cost:**
 - ~15-30s per uncached track, since download + analysis runs on CPU;
