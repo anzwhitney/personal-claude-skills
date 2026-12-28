@@ -4,7 +4,11 @@ Open feedback first. When a PR fixes an entry, it replaces the entry with a one-
 under **Resolved**; the full text stays in git history. Feedback about the shared engine goes in
 [yt-music-playlist.md](yt-music-playlist.md).
 
-No open feedback.
+- **Adding a candidate pool isn't documented, and needs a skills-repo PR** (2026-12-28). Pools live in
+  `protocol.json`, so a new one isn't seen by `--check-availability`, `--prune-unavailable` or
+  `--queue --pools` until a branch is merged, while its analysis queue goes straight to the data
+  repo. `curation-notes.md` lists the same pools again by hand. Consider keeping the pool list in
+  the data repo, with an `--add-pool ID` command.
 
 ## Resolved
 
