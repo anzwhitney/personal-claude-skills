@@ -1,0 +1,179 @@
+"""Pure (no-network) matching of a listed work against an album's tracks.
+
+Published track lists (radio logs, programme notes) name a composer, a work,
+performers and an album, not an "Artist - Title". One work is usually several
+tracks ("...: I. Allegro", "...: II. Largo"), so resolve_works.py finds the
+album first, then uses this module to pick the work's tracks from it.
+
+A work is identified by what its title states: catalogue numbers (BWV 1007,
+RV 315, K. 331), opus and number (Op. 8 No. 2), key (G minor), and otherwise
+its words. Anything stated on both sides that disagrees rules a track out;
+something stated on one side only doesn't.
+"""
+from __future__ import annotations
+
+import re
+from difflib import SequenceMatcher
+from typing import Any
+
+from match import _BRACKETS, _artist_norm, artist_match, fold, numbers, parse_title
+
+# Spelling in a title -> one name per catalogue. "K" is Köchel for Mozart and
+# Kirkpatrick for Scarlatti; both sides name the same composer, so it's safe.
+_CATALOGUES = {
+    "bwv": "bwv", "buxwv": "buxwv", "rv": "rv", "hwv": "hwv", "twv": "twv", "swv": "swv", "wwv": "wwv",
+    "zwv": "zwv", "fwv": "fwv", "gwv": "gwv", "wq": "wq", "woo": "woo", "hob": "hob", "kv": "k", "k": "k",
+    "kk": "k", "kp": "kp", "d": "d", "z": "z", "l": "l", "s": "s", "g": "g", "h": "h", "p": "p", "b": "b",
+    "f": "f", "wv": "wv", "m": "m", "r": "r", "t": "t",
+}
+_LONG = "|".join(sorted((c for c in _CATALOGUES if len(c) > 1), key=len, reverse=True))
+# A one-letter catalogue needs its dot or a space before the number, in
+# capitals: "K. 331", "D 960". Thematic numbers keep their other half: "TWV
+# 43:G2", "Hob. XVI:52"; but "HWV 349: 1. Allegro" is HWV 349, movement 1.
+_CATALOGUE_RE = re.compile(
+    rf"\b(?:(?i:({_LONG}))\.?\s*|(?<!\bin )([KDZLSGHPBFMRT])(?:\.\s*|\s+))"
+    r"((?:[IVXivx]+[a-z]?\s*:\s*)?\d+(?::[A-Za-z]*\d+)?[a-z]?)\b")
+_OPUS_RE = re.compile(r"\bop(?:us|\.)?\s*(?:posth\.?\s*)?(\d+)(?:\s*[/,]?\s*(?:n(?:o|r|um)\.?\s*|#\s*|(?<=/)\s*)(\d+))?", re.IGNORECASE)
+_NUMBER_RE = re.compile(r"(?:\b(?:no|nr|num)\b\.?|#)\s*(\d+)", re.IGNORECASE)
+_KEY_RE = re.compile(
+    r"\b(?:in|en)\s+([A-H])(?:[\s-]*(sharp|flat|♯|♭|#|b(?=\s|$)))?(?:[\s-]*(major|minor|maj|min|dur|moll)\b)?(?![\w'’])",
+    re.IGNORECASE)
+_VOLUME_RE = re.compile(r"\b(?:vol(?:ume)?|book|part|pt|disc|cd)\b\.?\s*(\d+|[ivx]+)\b", re.IGNORECASE)
+_STOPWORDS = frozenset("""a an the and or in of for from to with by on no nr op opus major minor flat sharp
+    de la le les des du et der die das und fur il lo e per i ii iii iv v vi vii viii ix x""".split())
+
+
+def work_ids(title: str) -> dict[str, Any]:
+    """The identifiers a title states: {"catalogue": {name: {numbers}},
+    "opus", "opus_number", "title_number", "key"}, each empty or None when
+    absent. "Concerto No. 3, Op. 8 No. 2" has title_number 3, opus_number 2."""
+    catalogue: dict[str, set[str]] = {}
+    for m in _CATALOGUE_RE.finditer(title):
+        name = _CATALOGUES[(m.group(1) or m.group(2)).lower()]
+        catalogue.setdefault(name, set()).add(re.sub(r"\s", "", m.group(3)).lower())
+    opus = _OPUS_RE.search(title)
+    number = _NUMBER_RE.search(_OPUS_RE.sub(" ", title))
+    return {"catalogue": catalogue, "opus": int(opus.group(1)) if opus else None,
+            "opus_number": int(opus.group(2)) if opus and opus.group(2) else None,
+            "title_number": int(number.group(1)) if number else None, "key": _key(title)}
+
+
+def _all_numbers(ids: dict[str, Any]) -> set[int]:
+    return {ids["opus_number"], ids["title_number"]} - {None}
+
+
+def _key(title: str) -> tuple[str, str | None] | None:
+    """("bb", "major"), with mode None when unstated (an upper-case bare
+    letter such as "in F" is only read as a key when written in capitals)."""
+    for m in _KEY_RE.finditer(title):
+        note, accidental, mode = m.groups()
+        if not (accidental or mode) and not note.isupper():
+            continue
+        if note.upper() == "A" and not (accidental or mode) and title[m.end():].strip()[:1].isalpha():
+            continue  # "in A Landscape"
+        sign = {"sharp": "#", "♯": "#", "#": "#", "flat": "b", "♭": "b", "b": "b"}.get((accidental or "").lower(), "")
+        mode = {"maj": "major", "dur": "major", "min": "minor", "moll": "minor"}.get((mode or "").lower(),
+                                                                                    (mode or "").lower() or None)
+        return note.lower() + sign, mode
+    return None
+
+
+def conflict(work: dict[str, Any], track: dict[str, Any]) -> str | None:
+    """Why two work_ids() can't be the same work, or None."""
+    for name in work["catalogue"].keys() & track["catalogue"].keys():
+        if not work["catalogue"][name] & track["catalogue"][name]:
+            return f"{name.upper()} differs"
+    if work["opus"] is not None and track["opus"] is not None and work["opus"] != track["opus"]:
+        return "opus differs"
+    for which in ("opus_number", "title_number"):
+        if work[which] and track[which] and work[which] != track[which]:
+            return "number differs"
+    # "Concerto No. 8, Op. 6" and "Op. 6 No. 8" are the same numbering.
+    a, b = _all_numbers(work), _all_numbers(track)
+    if work["opus"] is not None and work["opus"] == track["opus"] and a and b and not a & b:
+        return "number differs"
+    if work["key"] and track["key"]:
+        (note_a, mode_a), (note_b, mode_b) = work["key"], track["key"]
+        if note_a != note_b or (mode_a and mode_b and mode_a != mode_b):
+            return "key differs"
+    return None
+
+
+def _words(text: str, composer: str | None = None) -> set[str]:
+    drop = _STOPWORDS | set(fold(composer).split())
+    return {w for w in fold(text).split() if w not in drop and not w.isdigit()}
+
+
+def match_work(work: str, composer: str | None, track: dict[str, Any]) -> tuple[str, str]:
+    """("ok" | "check" | "no", reason) for one album track.
+
+    "ok": same catalogue number, or same opus and number. "check": only the
+    words agree, or the composer isn't credited. Listen or look before using."""
+    title = track.get("title") or ""
+    ids, track_ids = work_ids(work), work_ids(title)
+    clash = conflict(ids, track_ids)
+    if clash:
+        return "no", clash
+    credited = composer is None or _composer_named(composer, title, track.get("artists") or [])
+    shared = [n for n in ids["catalogue"].keys() & track_ids["catalogue"].keys()]
+    if shared:
+        return ("ok", f"same {shared[0].upper()}") if credited else ("check", "composer not credited")
+    if ids["opus"] is not None and ids["opus"] == track_ids["opus"] and _all_numbers(ids) & _all_numbers(track_ids):
+        return ("ok", "same opus and number") if credited else ("check", "composer not credited")
+    words = _words(_strip_ids(work), composer)
+    if words and words <= _words(title, composer):
+        return "check", "same words" + ("" if credited else ", composer not credited")
+    return "no", "not the same work"
+
+
+def _strip_ids(title: str) -> str:
+    return _KEY_RE.sub(" ", _OPUS_RE.sub(" ", _CATALOGUE_RE.sub(" ", title)))
+
+
+def _composer_named(composer: str, title: str, artists: list[str]) -> bool:
+    """Whether the composer's surname is in the title or an artist's name.
+    For the Bachs and other shared surnames, a credited artist with that
+    surname must also agree on the initials, as far as both give them."""
+    names = fold(composer).split()
+    if not names:
+        return True
+    surname = names[-1]
+    same = [fold(a).split() for a in artists if surname in fold(a).split()]
+    if same:
+        ours = "".join(n[0] for n in names[:-1])
+        theirs = ["".join(n[0] for n in a[:a.index(surname)]) for a in same]
+        return any(ours.startswith(t) or t.startswith(ours) for t in theirs)
+    return surname in fold(title).split()
+
+
+def album_match(album: str, performers: list[str], candidate: dict[str, Any]) -> bool:
+    """Whether an album search result ({"title", "artists": [names]}) is the
+    listed album: a listed performer is credited, the volume and other numbers
+    agree, and one title contains the other or nearly equals it."""
+    if performers and not any(artist_match(p, [a])[0] != "none" or _artist_norm(p) in _artist_norm(a)
+                              for p in performers for a in candidate["artists"]):
+        return False
+    title = candidate["title"] or ""
+    volumes = [[numbers(fold(v))[:1] for v in _VOLUME_RE.findall(t)] for t in (album, title)]
+    if volumes[0] != volumes[1]:
+        return False
+    ours, theirs = (_album_cores(t) for t in (album, title))
+    for a in ours:
+        for b in theirs:
+            if numbers(a) != numbers(b):
+                continue
+            if a == b or _contains(a, b) or _contains(b, a) or SequenceMatcher(None, a, b).ratio() >= 0.85:
+                return True
+    return False
+
+
+def _album_cores(title: str) -> set[str]:
+    bare = _BRACKETS.sub(" ", title)
+    # Also without a composer prefix: "Telemann: Tafelmusik".
+    return {c for c in {fold(title), fold(bare), fold(bare.partition(":")[2]), *parse_title(title)[0]} if c}
+
+
+def _contains(longer: str, shorter: str) -> bool:
+    """Whole-word containment, of at least two words: "Water Music" in
+    "Handel Water Music", but not "Bach" in "Bach Cello Suites"."""
+    return len(shorter.split()) >= 2 and f" {shorter} " in f" {longer} "

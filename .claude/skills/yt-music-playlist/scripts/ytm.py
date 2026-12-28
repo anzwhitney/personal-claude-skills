@@ -660,8 +660,6 @@ def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict
     in it) are used instead. Slow on first use for a big catalog (~100
     releases, a few seconds in parallel); release lists are cached for a week
     and album tracklists indefinitely in CATALOG_CACHE_FILE."""
-    from concurrent.futures import ThreadPoolExecutor
-
     q_artist, _ = parse_query(query)
     names = [q_artist] if q_artist else list(artists)
     if not names:
@@ -690,7 +688,24 @@ def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict
         cache["artists"][artist_id] = {"fetched": now, "releases": ids}
         release_ids += ids
 
-    missing = [b for b in dict.fromkeys(release_ids) if b not in cache["albums"]]
+    missing = _fetch_albums(client, release_ids, cache)
+    if missing or release_ids:
+        _save_catalog_cache(cache)
+
+    out: list[dict[str, Any]] = []
+    for browse_id in dict.fromkeys(release_ids):
+        album = cache["albums"].get(browse_id)
+        for t in (album or {}).get("tracks", []):
+            out.append(_candidate(query, t, "catalog", album=album.get("title")))
+    return out
+
+
+def _fetch_albums(client, browse_ids, cache: dict[str, Any], label: str | None = None) -> list[str]:
+    """Add the tracklists the catalog cache lacks to it (the caller saves it).
+    Returns the ids it tried to fetch."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    missing = [b for b in dict.fromkeys(browse_ids) if b not in cache["albums"]]
 
     def fetch(browse_id: str):
         try:
@@ -704,19 +719,24 @@ def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict
             for t in album.get("tracks") or [] if t.get("videoId")]}
 
     if missing:
+        tick = progress(label, len(missing)) if label else None
         with ThreadPoolExecutor(max_workers=8) as pool:
             for browse_id, data in pool.map(fetch, missing):
                 if data is not None:
                     cache["albums"][browse_id] = data
-    if missing or release_ids:
-        _save_catalog_cache(cache)
+                if tick:
+                    tick()
+    return missing
 
-    out: list[dict[str, Any]] = []
-    for browse_id in dict.fromkeys(release_ids):
-        album = cache["albums"].get(browse_id)
-        for t in (album or {}).get("tracks", []):
-            out.append(_candidate(query, t, "catalog", album=album.get("title")))
-    return out
+
+def album_tracklists(client, browse_ids) -> dict[str, dict[str, Any]]:
+    """{"title", "tracks"} by album browseId, from the catalog cache or
+    fetched; albums that can't be read are left out."""
+    ids = list(dict.fromkeys(browse_ids))
+    cache = _load_catalog_cache()
+    if _fetch_albums(client, ids, cache, "fetched album tracklists"):
+        _save_catalog_cache(cache)
+    return {b: cache["albums"][b] for b in ids if b in cache["albums"]}
 
 
 def lookup_video(client, video_id: str) -> dict[str, Any] | None:

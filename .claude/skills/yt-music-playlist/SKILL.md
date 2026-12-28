@@ -84,7 +84,15 @@ invokes this skill's `build_playlist.py` with it.
    each a verdict and videoId; add `--deep` to list every release carrying the title. Pin the
    one you mean as `{"query": "Artist - Title", "videoId": "..."}` in the plan. Write the
    plan to a JSON file in the plans dir (above), written `plan.json` below. If the request involves how tracks sound, check
-   candidates with `scripts/analyze_tracks.py` (above) before committing them to the plan:
+   candidates with `scripts/analyze_tracks.py` (above) before committing them to the plan.
+
+   To work from a published list of works and albums with no "Artist - Title" (a classical
+   station's log, a concert programme), save it as JSON and run
+   `scripts/resolve_works.py works.json --out resolved.json`. It finds each album, then the
+   work's tracks on it by catalogue number, opus and key (`--help` has the input format). Look at
+   anything marked `check` before using it, and expect a good share of a long list not to resolve.
+
+   The plan format:
 
    ```json
    {
