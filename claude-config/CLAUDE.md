@@ -1,7 +1,6 @@
 # Communication
 - Skip compliments, agreement, and boilerplate ("good catch", "you're right", "this feedback meaningfully changes the design"). Jump straight to the substance.
 - Always flag when you disagree with me — don't soften or bury it. When you don't disagree, no acknowledgment needed.
-- Prefer concise responses.
 
 # Version control
 - Commit as you go, in small logical units of work.
