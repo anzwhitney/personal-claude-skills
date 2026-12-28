@@ -15,7 +15,7 @@ import analyze_tracks
 import build_playlist
 import ytm
 
-PROTOCOL_PATH = Path(__file__).resolve().parents[2] / "ketamine-infusion-playlist" / "protocol.json"
+PROTOCOL = {"data_subdir": "my-skill", "exclude_dir": "~/.local/share/my-skill"}
 
 
 def make_root(path: Path) -> Path:
@@ -95,6 +95,8 @@ class WithDataRoot(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = make_root(Path(self.tmp.name) / "data") if self.root_present else None
+        self.protocol_path = str(Path(self.tmp.name) / "my-skill-protocol.json")
+        Path(self.protocol_path).write_text(json.dumps(PROTOCOL))
         patcher = mock.patch.object(ytm, "DATA_ROOT", self.root)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -105,16 +107,16 @@ class WithDataRoot(unittest.TestCase):
 
 class ExcludeDirWithDataRootTest(WithDataRoot):
     def test_data_repo_wins_over_legacy(self):
-        protocol = build_playlist.load_protocol(str(PROTOCOL_PATH))
-        self.assertEqual(build_playlist.resolve_exclude_dir(None, protocol, str(PROTOCOL_PATH)),
-                         (str(self.root / "ketamine-infusion-playlist"), "data repo"))
+        protocol = build_playlist.load_protocol(self.protocol_path)
+        self.assertEqual(build_playlist.resolve_exclude_dir(None, protocol, self.protocol_path),
+                         (str(self.root / "my-skill"), "data repo"))
 
     def test_cli_wins(self):
-        protocol = build_playlist.load_protocol(str(PROTOCOL_PATH))
-        self.assertEqual(build_playlist.resolve_exclude_dir("/x", protocol, str(PROTOCOL_PATH)), ("/x", "--exclude-dir"))
+        protocol = build_playlist.load_protocol(self.protocol_path)
+        self.assertEqual(build_playlist.resolve_exclude_dir("/x", protocol, self.protocol_path), ("/x", "--exclude-dir"))
 
     def test_plans_dir(self):
-        self.assertEqual(ytm.plans_dir("ketamine-infusion-playlist"), self.root / "ketamine-infusion-playlist" / "plans")
+        self.assertEqual(ytm.plans_dir("my-skill"), self.root / "my-skill" / "plans")
 
 
 class CandidatePoolsTest(WithDataRoot):
@@ -181,16 +183,16 @@ class ExcludeDirLegacyTest(WithDataRoot):
     root_present = False
 
     def test_legacy_path(self):
-        protocol = build_playlist.load_protocol(str(PROTOCOL_PATH))
-        path, source = build_playlist.resolve_exclude_dir(None, protocol, str(PROTOCOL_PATH))
-        self.assertEqual((path, source), (os.path.expanduser("~/.local/share/ketamine-playlist"), "legacy"))
+        protocol = build_playlist.load_protocol(self.protocol_path)
+        path, source = build_playlist.resolve_exclude_dir(None, protocol, self.protocol_path)
+        self.assertEqual((path, source), (os.path.expanduser("~/.local/share/my-skill"), "legacy"))
 
     def test_no_protocol_no_tracking(self):
         self.assertEqual(build_playlist.resolve_exclude_dir(None, build_playlist.load_protocol(None), None),
                          (None, None))
 
     def test_plans_dir_is_tmp(self):
-        self.assertEqual(ytm.plans_dir("ketamine-infusion-playlist"), Path("/tmp"))
+        self.assertEqual(ytm.plans_dir("my-skill"), Path("/tmp"))
 
 
 class CloudRefusalTest(WithDataRoot):
@@ -215,32 +217,32 @@ class CloudRefusalTest(WithDataRoot):
         return str(path)
 
     def test_live_create_refused_before_any_client(self):
-        rc, err = self.run_main("--protocol", str(PROTOCOL_PATH), "--plan", self.plan())
+        rc, err = self.run_main("--protocol", self.protocol_path, "--plan", self.plan())
         self.assertEqual(rc, 2)
         self.assertIn("Refusing", err)
 
     def test_finalize_refused(self):
-        rc, _ = self.run_main("--protocol", str(PROTOCOL_PATH), "--finalize", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
+        rc, _ = self.run_main("--protocol", self.protocol_path, "--finalize", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
         self.assertEqual(rc, 2)
 
     def test_add_pool_refused(self):
-        rc, _ = self.run_main("--protocol", str(PROTOCOL_PATH), "--add-pool", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
+        rc, _ = self.run_main("--protocol", self.protocol_path, "--add-pool", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
         self.assertEqual(rc, 2)
 
     def test_dry_run_warns_and_goes_on(self):
-        rc, err = self.run_main("--protocol", str(PROTOCOL_PATH), "--plan", self.plan(), "--dry-run")
+        rc, err = self.run_main("--protocol", self.protocol_path, "--plan", self.plan(), "--dry-run")
         self.assertEqual(rc, "reader built")  # got past the refusal
         self.assertIn("can't catch reused tracks", err)
 
     def test_explicit_exclude_dir_is_allowed(self):
-        rc, _ = self.run_main("--protocol", str(PROTOCOL_PATH), "--plan", self.plan(),
+        rc, _ = self.run_main("--protocol", self.protocol_path, "--plan", self.plan(),
                               "--exclude-dir", self.tmp.name)
         self.assertEqual(rc, "reader built")
 
     def test_local_is_unaffected(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_REMOTE": ""}):
             err = io.StringIO()
-            with mock.patch.object(sys, "argv", ["b", "--protocol", str(PROTOCOL_PATH), "--plan", self.plan()]), \
+            with mock.patch.object(sys, "argv", ["b", "--protocol", self.protocol_path, "--plan", self.plan()]), \
                  mock.patch.object(build_playlist, "get_reader", side_effect=AssertionError("reader built")), \
                  contextlib.redirect_stderr(err):
                 with self.assertRaisesRegex(AssertionError, "reader built"):

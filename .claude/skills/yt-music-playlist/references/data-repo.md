@@ -12,9 +12,9 @@ personal-playlist-data/
     lyrics-cache.json  audio-features.json  audio-embeddings.json  voice-verdicts.json
     plans/                       # <YYYY-MM-DD>-<slug>.json
     audio-queue/                 # tracks waiting for a full analysis at home
-  ketamine-infusion-playlist/
+  <data_subdir>/                 # one per consuming skill, named in its protocol
     exclude-playlists.json  exclude-tracks.json  candidate-playlists.json
-    plans/                       # <YYYY-MM-DD>-<theme-slug>.json, pinned by dry-runs
+    plans/
 ```
 
 Disposable per-machine state stays in `STATE_DIR` (`~/.local/share/yt-music-playlist`): auth
@@ -43,9 +43,8 @@ run in **legacy mode**: data stays in the old `~/.local/share` paths, plans go t
 What goes where:
 
 - Engine caches and voice verdicts: `<data root>/yt-music-playlist/`.
-- Exclude lists and candidate pools: `<data root>/<protocol "data_subdir">/`. The ketamine protocol uses
-  `ketamine-infusion-playlist`. `--exclude-dir` still overrides it, and the protocol's
-  `exclude_dir` is the legacy fallback.
+- Exclude lists and candidate pools: `<data root>/<protocol "data_subdir">/`. `--exclude-dir`
+  still overrides it, and the protocol's `exclude_dir` is the legacy fallback.
 - Plans: `ytm.plans_dir(subdir)`, i.e. `<data root>/<subdir>/plans/`.
 - In a cloud session (`CLAUDE_CODE_REMOTE=true`) with no data root, live creates, syncs and
   exclude-list edits that would rely on a legacy per-machine path are refused (exit 2).
@@ -88,11 +87,13 @@ git clone git@github.com:anzwhitney/personal-playlist-data.git ~/personal-playli
 
 # 2. Import existing local data: dry-run first, then for real. It copies only the exclude
 #    lists, lyrics cache, audio caches and voice verdicts (never auth files or keys), writes
-#    the marker and a README, and never runs git.
+#    the marker and a README, and never runs git. The last two options are for one consuming
+#    skill's exclude lists: its protocol's exclude_dir and data_subdir. Leave them out if you
+#    have none, or repeat the command for each skill.
 PY=~/.local/share/yt-music-playlist/venv/bin/python3
 S=~/personal-claude-skills/.claude/skills/yt-music-playlist/scripts
-$PY $S/import_local_data.py --to ~/personal-playlist-data --dry-run
-$PY $S/import_local_data.py --to ~/personal-playlist-data
+$PY $S/import_local_data.py --to ~/personal-playlist-data \
+  --from-exclude ~/.local/share/my-skill --data-subdir my-skill --dry-run    # then without --dry-run
 cd ~/personal-playlist-data && git status && git add -A \
   && git commit -m "Import local playlist data" && git push -u origin HEAD
 
@@ -101,7 +102,6 @@ cd ~/personal-playlist-data && git status && git add -A \
 #    unless GitHub is already connected for all repositories.
 ```
 
-Check it locally: a ketamine `--dry-run` prints
-`exclude lists: ~/personal-playlist-data/ketamine-infusion-playlist (data repo)` and still drops
-prior-session tracks. Keep `~/.local/share/ketamine-playlist` until a follow-up removes the
-legacy paths.
+Check it locally: a `--dry-run` with the skill's protocol prints
+`exclude lists: ~/personal-playlist-data/<data_subdir> (data repo)` and still drops tracks from
+earlier playlists. Keep the old `exclude_dir` until a follow-up removes the legacy paths.

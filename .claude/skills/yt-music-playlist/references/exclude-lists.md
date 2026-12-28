@@ -40,6 +40,6 @@ is found; or the **`--protocol`'s `"exclude_dir"`**, a per-machine path (see
 `protocol-config.md`). Plan runs and `--list-exclude-tracks` print the path and which source it
 came from. In a cloud session without the data repo, live writes that would use a protocol's
 per-machine `exclude_dir` are refused (exit 2): they'd silently reuse tracks, or lose the edit
-with the VM. Baking `exclude_dir` into a protocol lets a consuming skill (e.g.
-ketamine-infusion-playlist) always get no-reuse tracking just by passing `--protocol`, without
-repeating `--exclude-dir` on every invocation.
+with the VM. Baking `exclude_dir` into a protocol lets a consuming skill always get
+no-reuse tracking just by passing `--protocol`, without repeating `--exclude-dir` on every
+invocation.

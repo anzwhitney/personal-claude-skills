@@ -1,6 +1,6 @@
 ---
 name: yt-music-playlist
-description: Generic engine for building and editing a YouTube Music playlist from curated "Artist - Title" track queries via ytmusicapi. Handles auth, track search/resolution, timeline validation, playlist create/show/sync, optional vocal/lyrics filtering, and optional audio-content analysis (energy, mood/style, voice presence, loudness/tempo/key transitions, sound-alike ranking). Use this directly for a plain "make me a YouTube Music playlist" request, or as the shared foundation another skill invokes with its own `--protocol` config (segment timing, artist-diversity caps, vocal policy) for a more specific playlist format — see ketamine-infusion-playlist for an example consumer. Not for playing music or browsing an existing library — only for building/editing playlists.
+description: Generic engine for building and editing a YouTube Music playlist from curated "Artist - Title" track queries via ytmusicapi. Handles auth, track search/resolution, timeline validation, playlist create/show/sync, optional vocal/lyrics filtering, and optional audio-content analysis (energy, mood/style, voice presence, loudness/tempo/key transitions, sound-alike ranking). Use this directly for a plain "make me a YouTube Music playlist" request, or as the shared foundation another skill invokes with its own `--protocol` config (segment timing, artist-diversity caps, vocal policy) for a more specific playlist format. Not for playing music or browsing an existing library — only for building/editing playlists.
 ---
 
 Build a YouTube Music playlist from a curated list of "Artist - Title" queries, resolving each
@@ -53,7 +53,7 @@ A specific playlist format (fixed segment timing, artist-diversity caps, an inst
 rule, etc.) is expressed as a `--protocol PATH` JSON config, not code — see
 `references/protocol-config.md` for the full schema. Without `--protocol`, this skill builds
 an unconstrained flat playlist: any phase names, no timing/diversity checks, vocal detection
-off. A consuming skill (e.g. ketamine-infusion-playlist) supplies its own protocol file and
+off. A consuming skill supplies its own protocol file and
 invokes this skill's `build_playlist.py` with it.
 
 ## Workflow
@@ -166,8 +166,8 @@ invokes this skill's `build_playlist.py` with it.
 
 By default this skill has no memory of past playlists — every run is independent, and nothing
 above is added to any kind of exclude-list. Turn on no-reuse tracking only if the user asks not
-to repeat tracks across playlists, or if a `--protocol` calls for it (e.g.
-ketamine-infusion-playlist always uses this, so it never repeats a track from a prior session).
+to repeat tracks across playlists, or if a `--protocol` calls for it (a
+consuming skill can always turn it on, so it never repeats a track from an earlier playlist).
 
 To opt in, pick (or have the consuming skill fix) a directory to hold this playlist's no-reuse
 state — `exclude-playlists.json` (prior playlists whose tracks should never be reused) and

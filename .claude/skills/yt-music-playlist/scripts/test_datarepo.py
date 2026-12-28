@@ -56,8 +56,8 @@ class DataRepoScriptTest(unittest.TestCase):
         return git(self.remote, "log", "--format=%s", "main", env=self.env).split()
 
     def test_save_commits_and_pushes(self):
-        (self.root / "ketamine-infusion-playlist").mkdir()
-        (self.root / "ketamine-infusion-playlist" / "exclude-playlists.json").write_text("[]\n")
+        (self.root / "my-skill").mkdir()
+        (self.root / "my-skill" / "exclude-playlists.json").write_text("[]\n")
         result = self.run_script("save", "Finalize Water")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git(self.remote, "log", "-1", "--format=%s", "main", env=self.env).strip(), "Finalize Water")
@@ -284,7 +284,7 @@ class ImportLocalDataTest(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = import_local_data.main(["--to", str(self.to), "--from-state", str(self.state),
-                                         "--from-exclude", str(self.exclude), *extra])
+                                         "--from-exclude", str(self.exclude), "--data-subdir", "my-skill", *extra])
         return rc, out.getvalue()
 
     def files(self):
@@ -294,10 +294,18 @@ class ImportLocalDataTest(unittest.TestCase):
         rc, _ = self.run_import()
         self.assertEqual(rc, 0)
         self.assertEqual(self.files(), [".ytm-data-root", "README.md",
-                                        "ketamine-infusion-playlist/exclude-playlists.json",
+                                        "my-skill/exclude-playlists.json",
                                         "yt-music-playlist/voice-verdicts.json"])
-        self.assertEqual(json.loads((self.to / "ketamine-infusion-playlist" / "exclude-playlists.json").read_text()),
+        self.assertEqual(json.loads((self.to / "my-skill" / "exclude-playlists.json").read_text()),
                          [{"id": "PLx", "name": "Water"}])
+
+    def test_exclude_lists_are_optional_but_need_both_options(self):
+        base = ["--to", str(self.to), "--from-state", str(self.state)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                import_local_data.main([*base, "--from-exclude", str(self.exclude)])
+            self.assertEqual(import_local_data.main(base), 0)
+        self.assertEqual(self.files(), [".ytm-data-root", "README.md", "yt-music-playlist/voice-verdicts.json"])
 
     def test_dry_run_writes_nothing(self):
         rc, out = self.run_import("--dry-run")

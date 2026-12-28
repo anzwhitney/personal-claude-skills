@@ -19,7 +19,7 @@ or one permanently banned) is opt-in -- omit both --exclude-dir and a
 protocol's "exclude_dir" for a one-off playlist with no such tracking. Turn
 it on when the user asks not to repeat tracks across playlists, or bake a
 fixed "exclude_dir" into a --protocol so a consumer never has to pass
---exclude-dir itself (e.g. ketamine-infusion-playlist always does this).
+--exclude-dir itself.
 --exclude-dir on the command line overrides a protocol's "exclude_dir" if
 both are given. See references/exclude-lists.md.
 
