@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,9 +61,124 @@ class ResolveWorksTest(TempCacheCase):
         self.assertEqual(got[0]["tracks"][0]["query"], f"Rachel Podger - {SUMMER}")
         self.assertEqual(len(client.searches), 3)  # the shared album is searched for once
 
+    def test_closest_title_comes_first(self):
+        class Client(FakeClient):
+            def search(self, query, filter=None, limit=20):
+                return [{"browseId": t, "title": t, "artists": [{"name": "Yo-Yo Ma"}]}
+                        for t in ("Six Evolutions - Bach: Cello Suites", "Bach: Cello Suites")]
+        self.assertEqual(resolve_works.find_albums(Client(), "Bach: Cello Suites", ["Yo-Yo Ma"])[0]["title"], "Bach: Cello Suites")
+
     def test_bad_input_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "entry 1"):
-            self.resolve(FakeClient(), [{"work": "no album"}])
+        ok = {"work": "Concerto, RV 315", "album": "Le Quattro Stagioni"}
+        for entry in ({"work": "no album"}, {**ok, "composer": 7}, {**ok, "performers": [7]}, {**ok, "performers": 7}):
+            with self.subTest(entry), self.assertRaisesRegex(ValueError, "entry 1"):
+                self.resolve(FakeClient(), [entry])
+
+    def test_no_performer_is_never_ok(self):
+        for performers in ([], "-", ["", "-"]):
+            with self.subTest(performers):
+                got = self.resolve(FakeClient(), [
+                    {"work": "Concerto, RV 315", "performers": performers, "album": "Le Quattro Stagioni"}])[0]
+                self.assertEqual(got["status"], "check")
+                self.assertIn("no performers", got["note"])
+
+    def test_unwritable_out_fails_before_searching(self):
+        works = self.dir / "works.json"
+        works.write_text("[]")
+        for out in (self.dir, self.dir / "missing" / "out.json"):
+            with self.subTest(out), mock.patch.object(sys, "argv", ["x", str(works), "--out", str(out)]), \
+                    mock.patch.object(ytm, "get_reader") as reader, contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    resolve_works.main()
+                reader.assert_not_called()
+
+
+def track(title, video_id="hGbq9uLCGT0"):
+    return {"videoId": video_id, "title": title, "artists": [{"name": "Rachel Podger"}, {"name": "Vivaldi"}]}
+
+
+class PickTracksTest(unittest.TestCase):
+    WORK = {"work": "Violin Concerto in G minor, RV 315", "composer": "Vivaldi", "performers": ["Rachel Podger"]}
+
+    def pick(self, *tracklists, **work):
+        """One album per tracklist; None is an album that couldn't be read."""
+        albums = [{"browseId": str(n), "title": f"Album {n}", "artists": ["Rachel Podger"]} for n in range(len(tracklists))]
+        return resolve_works.pick_tracks({**self.WORK, **work}, albums, {str(n): {"unavailable": [], **t} for n, t in enumerate(tracklists) if t})
+
+    def test_unread_album_is_an_error_or_needs_checking(self):
+        other = {"tracks": [track("Cello Suite, BWV 1007")]}
+        got = self.pick(None, other)
+        self.assertEqual(got["status"], "error")
+        self.assertIn("Album 0", got["note"])
+        self.assertEqual(self.pick(other)["status"], "no-track")
+        got = self.pick(None, {"tracks": [track("Concerto, RV 315: I. Allegro")]})
+        self.assertEqual((got["status"], got["note"]), ("check", "couldn't read another album: Album 0"))
+
+    def test_movements_that_do_not_name_the_work_are_kept_for_checking(self):
+        got = self.pick({"tracks": [
+            track("Concerto, RV 315: I. Allegro"), track("II. Largo"), track("III. Presto"),
+            track("Concerto, RV 269: I. Allegro"), track("II. Largo")]})
+        self.assertEqual(got["status"], "check")
+        self.assertEqual([t["status"] for t in got["tracks"]], ["ok", "check", "check"])
+
+    def test_unavailable_movement_needs_checking(self):
+        one, note = [track("Concerto, RV 315: I. Allegro")], "can't be played: "
+        for title in ("Concerto, RV 315: II. Largo", "II. Largo", "Largo"):
+            with self.subTest(title):
+                got = self.pick({"tracks": one, "unavailable": [{"title": title, "after": 1}]})
+                self.assertEqual((got["status"], got["note"]), ("check", note + title))
+        self.assertEqual(self.pick({"tracks": one, "unavailable": [{"title": "Concerto, RV 269: II. Largo", "after": 1}]})["status"], "ok")
+        got = self.pick({"tracks": [], "unavailable": [{"title": "Concerto, RV 315: II. Largo", "after": 0}]})
+        self.assertEqual((got["status"], got["note"]), ("no-track", note + "Concerto, RV 315: II. Largo"))
+
+    def test_movements_after_an_unavailable_first_one(self):
+        got = self.pick({"tracks": [track("II. Largo"), track("III. Presto")],
+                         "unavailable": [{"title": "Concerto, RV 315: I. Allegro", "after": 0}]})
+        self.assertEqual((got["status"], len(got["tracks"])), ("check", 2))
+
+    def test_what_counts_as_a_later_movement(self):
+        for title, expected in (("Allemande", True), ("II - Largo", True), ("Allegro ma non troppo", True),
+                                ("Menuet I & II", True), ("IV. Storm", True), ("2. Ave Maria", False), ("I. Allegro", False),
+                                ("Ave Maria", False), ("II. Largo, RV 269", False)):
+            with self.subTest(title):
+                self.assertEqual(resolve_works._is_later_movement(title), expected)
+
+    def test_excerpt_does_not_beat_the_full_album(self):
+        full = {"tracks": [track(f"Concerto, RV 315: {m}") for m in ("I. Allegro", "II. Largo", "III. Presto")]}
+        got = self.pick({"tracks": [track("Concerto, RV 315: III. Presto")]}, full)
+        self.assertEqual((got["status"], len(got["tracks"])), ("ok", 3))
+
+    def test_fully_matched_album_beats_one_with_doubtful_extras(self):
+        named = {"tracks": [track(f"Concerto, RV 315: {m}") for m in ("I. Allegro", "II. Largo", "III. Presto")]}
+        extras = {"tracks": [track("Concerto, RV 315: I. Allegro"), track("II. Largo"), track("III. Presto"), track("Sarabande")]}
+        self.assertEqual(self.pick(extras, named)["matched_album"]["title"], "Album 1")
+
+    def test_playable_album_beats_one_with_unplayable_movements(self):
+        playable = {"tracks": [track("Concerto, RV 315: I. Allegro"), track("Concerto, RV 315: II. Largo - III. Presto")]}
+        gone = {"tracks": [track("Concerto, RV 315: I. Allegro")],
+                "unavailable": [{"title": f"Concerto, RV 315: {m}", "after": 1} for m in ("II. Largo", "III. Presto")]}
+        got = self.pick(gone, playable)
+        self.assertEqual((got["status"], got["matched_album"]["title"]), ("check", "Album 1"))
+
+    def test_part_of_a_work_is_flagged_when_another_album_has_more(self):
+        part = {"tracks": [track("Concerto, RV 315: II. Largo"), track("Concerto, RV 315: III. Presto")]}
+        titles = ("Concerto, RV 315: I. Allegro", "II. Largo", "III. Presto")
+        for name, more in (("unplayable", {"tracks": [], "unavailable": [{"title": t, "after": 0} for t in titles]}),
+                           ("named once", {"tracks": [track(t) for t in titles]})):
+            with self.subTest(name):
+                got = self.pick(more, part)
+                self.assertEqual((got["status"], got["matched_album"]["title"]), ("check", "Album 1"))
+                self.assertIn("another album has 3 tracks", got["note"])
+
+    def test_no_composer_is_never_ok(self):
+        got = self.pick({"tracks": [track("Concerto, RV 315: I. Allegro")]}, composer="-")
+        self.assertEqual(got["status"], "check")
+
+    def test_complete_album_beats_an_earlier_partial_one(self):
+        whole = {"tracks": [track("Concerto, RV 315: I. Allegro"), track("Concerto, RV 315: II. Largo")]}
+        partial = {"tracks": [track("Concerto, RV 315: I. Allegro"), track("II. Largo")]}
+        got = self.pick(partial, whole)
+        self.assertEqual((got["status"], got["matched_album"]["title"]), ("ok", "Album 1"))
 
 
 class AlbumCacheTest(TempCacheCase):
@@ -73,14 +189,14 @@ class AlbumCacheTest(TempCacheCase):
         class Meanwhile(FakeClient):
             def get_album(self, browse_id):
                 ytm.CATALOG_CACHE_FILE.write_text(json.dumps(
-                    {"artists": {"UC1": {"fetched": 5, "releases": []}}, "albums": {"other": {"title": "x", "tracks": []}}}))
+                    {"artists": {"UC1": {"fetched": 5, "releases": []}}, "albums": {"other": {"title": "x", "tracks": [], "unavailable": []}}}))
                 return super().get_album(browse_id)
         ytm.album_tracklists(Meanwhile(), ["mine"])
         self.assertEqual(set(self.cache()["albums"]), {"mine", "other"})
         self.assertIn("UC1", self.cache()["artists"])
         self.assertEqual([p.name for p in self.dir.iterdir()], ["catalog-cache.json"])
 
-    def test_saves_as_it_goes(self):
+    def test_saves_as_it_goes_and_notes_unavailable_tracks(self):
         class Dies(FakeClient):
             def get_album(self, browse_id):
                 if browse_id == "3":
@@ -89,7 +205,18 @@ class AlbumCacheTest(TempCacheCase):
         with mock.patch.object(ytm, "ALBUMS_PER_SAVE", 2), self.assertRaises(KeyboardInterrupt), \
                 contextlib.redirect_stderr(io.StringIO()):
             ytm.album_tracklists(Dies(), ["1", "2", "3"])
-        self.assertEqual(self.cache()["albums"]["1"], {"title": "x", "tracks": []})
+        self.assertEqual(self.cache()["albums"]["1"], {"title": "x", "tracks": [], "unavailable": [{"title": "Gone", "after": 0}]})
+
+    def test_refetches_entries_without_unavailable_tracks(self):
+        ytm.CATALOG_CACHE_FILE.write_text(json.dumps({"artists": {}, "albums": {"old": {"title": "x", "tracks": []}}}))
+        self.assertEqual(len(ytm.album_tracklists(FakeClient(), ["old"])["old"]["tracks"]), 2)
+
+    def test_old_entry_that_cannot_be_refetched_is_left_out(self):
+        class Offline(FakeClient):
+            def get_album(self, browse_id):
+                raise ConnectionError("offline")
+        ytm.CATALOG_CACHE_FILE.write_text(json.dumps({"artists": {}, "albums": {"old": {"title": "x", "tracks": []}}}))
+        self.assertEqual(ytm.album_tracklists(Offline(), ["old"]), {})
 
 
 if __name__ == "__main__":

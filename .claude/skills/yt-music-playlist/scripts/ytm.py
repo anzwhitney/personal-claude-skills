@@ -649,9 +649,12 @@ def _search(client, query: str, filt: str) -> list[dict[str, Any]]:
 
 def _load_catalog_cache() -> dict[str, Any]:
     try:
-        return json.loads(CATALOG_CACHE_FILE.read_text())
+        cache = json.loads(CATALOG_CACHE_FILE.read_text())
     except (FileNotFoundError, ValueError):
         return {"artists": {}, "albums": {}}
+    # Albums saved before "unavailable" was recorded count as not cached.
+    cache["albums"] = {b: a for b, a in cache["albums"].items() if "unavailable" in a}
+    return cache
 
 
 def _save_catalog_cache(cache: dict[str, Any]) -> None:
@@ -741,7 +744,10 @@ def _fetch_albums(client, browse_ids, cache: dict[str, Any], label: str | None =
             {"videoId": t.get("videoId"), "title": t.get("title"),
              "artists": [{"name": a.get("name")} for a in t.get("artists") or []],
              "duration_seconds": t.get("duration_seconds")}
-            for t in tracks if t.get("videoId")]}
+            for t in tracks if t.get("videoId")],
+            # What can't be played, and how many of "tracks" come before it.
+            "unavailable": [{"title": t["title"], "after": sum(1 for u in tracks[:i] if u.get("videoId"))}
+                            for i, t in enumerate(tracks) if t.get("title") and not t.get("videoId")]}
 
     if missing:
         tick = progress(label, len(missing)) if label else None
@@ -757,8 +763,9 @@ def _fetch_albums(client, browse_ids, cache: dict[str, Any], label: str | None =
 
 
 def album_tracklists(client, browse_ids) -> dict[str, dict[str, Any]]:
-    """{"title", "tracks"} by album browseId, from the catalog cache or
-    fetched; albums that can't be read are left out."""
+    """{"title", "tracks", "unavailable"} by album browseId, from the catalog
+    cache or fetched; albums that can't be read are left out. "unavailable" is
+    [{"title", "after": how many of "tracks" come before it}], what can't be played."""
     ids = list(dict.fromkeys(browse_ids))
     cache = _load_catalog_cache()
     if _fetch_albums(client, ids, cache, "fetched album tracklists"):
