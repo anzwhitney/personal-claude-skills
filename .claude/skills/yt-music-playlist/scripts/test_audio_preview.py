@@ -136,12 +136,14 @@ class AnalyzeFallbackTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.stored = {}
+        self.queued = []
         self.analyzer = object.__new__(audio.Analyzer)  # skip loading essentia models
         self.analyzer.analyze_file = lambda path: (dict(FULL_FEATURES), {"styles": [1.0]})
         patches = [
             mock.patch.object(audio, "AUDIO_TMP_DIR", Path(self.tmp.name)),
             mock.patch.object(audio, "_store", lambda vid, feats, vectors: self.stored.update({vid: feats})),
             mock.patch.object(audio, "cached_features", return_value=None),
+            mock.patch.object(audio.audio_queue, "add", lambda vid, *rest: self.queued.append(vid)),
         ]
         for p in patches:
             p.start()
@@ -171,6 +173,7 @@ class AnalyzeFallbackTest(unittest.TestCase):
         feats = self.analyze()
         self.assertEqual(feats["source"], "full")
         self.assertIn("loud_start", feats)
+        self.assertEqual(self.queued, [])
 
     def test_bot_check_falls_back_to_preview(self):
         feats = self.analyze(audio.BotCheckError("bot"))
@@ -181,6 +184,7 @@ class AnalyzeFallbackTest(unittest.TestCase):
         self.assertEqual(self.stored["vid"]["source"], "preview")
         self.assertEqual(feats["duration"], 301)  # the track's length, not the 30 s excerpt's
         self.assertIn("using a 30 s preview (bot)", self.stderr.getvalue())
+        self.assertEqual(self.queued, ["vid"])
 
     def test_failed_refresh_keeps_full_features(self):
         full = {**FULL_FEATURES, "source": "full"}
@@ -204,6 +208,7 @@ class AnalyzeFallbackTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "bot.*no match"):
             self.analyze(audio.BotCheckError("bot"), preview=False)
         self.assertEqual(self.stored, {})
+        self.assertEqual(self.queued, ["vid"])
 
     def test_force_preview(self):
         self.assertEqual(self.analyze(env={"YTM_FORCE_PREVIEW": "1"})["source"], "preview")

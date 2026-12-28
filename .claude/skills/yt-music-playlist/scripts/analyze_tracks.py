@@ -40,6 +40,13 @@ included); --transitions then also reports each adjacent pair.
 by a finalized playlist or banned (per the protocol's exclude lists), by
 rising arousal. They need no download, so every audio check works on them
 anywhere, cloud sessions included.
+
+--queue asks for a full analysis at home instead of analyzing here: it
+records the tracks in the private data repo, where the home worker finds
+them (see audio_queue.py). Tracks a session could only preview are queued
+by themselves. --pools adds every track in the protocol's
+candidate_playlists, so "--queue --pools --protocol P" gets them analysed
+ahead of time.
 """
 from __future__ import annotations
 
@@ -49,6 +56,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import audio_queue
 from audio import (
     FeatureSource,
     VOICE_VERDICTS,
@@ -96,7 +104,8 @@ def resolve_items(client, entries: list) -> list[dict]:
             print(f"MISMATCH: {entry_label(entry)!r} resolved to {track['artist']} - {track['title']!r} "
                   f"({'; '.join(track['match']['problems'])}); pin the intended videoId", file=sys.stderr)
         items.append({"videoId": track["videoId"], "label": f"{track['artist']} - {track['title']}",
-                      "duration": track.get("duration_seconds")})
+                      "duration": track.get("duration_seconds"),
+                      "mismatch": track["match"]["status"] == "mismatch"})
     return items
 
 
@@ -127,6 +136,35 @@ def playlist_items(client, playlist_id: str) -> list[dict]:
         items.append({"videoId": t["videoId"], "label": f"{artist} - {t.get('title')}",
                       "duration": t.get("duration_seconds")})
     return items
+
+
+def pool_items(client, protocol_path: str) -> list[dict]:
+    from build_playlist import load_protocol
+
+    return [item for pool in load_protocol(protocol_path)["candidate_playlists"]
+            for item in playlist_items(client, pool["id"])]
+
+
+def cmd_queue(client, items: list[dict], priority: str) -> int:
+    if not audio_queue.enabled():
+        print("can't queue: no private data repo found (or YTM_AUDIO_QUEUE=0)", file=sys.stderr)
+        return 2
+    for item in items:
+        if item.get("mismatch"):  # already warned about; don't spend a download on the wrong track
+            continue
+        if cached_features(item["videoId"]) and not is_preview(cached_features(item["videoId"])):
+            continue
+        if item["label"] == item["videoId"] or not item.get("duration"):
+            track = lookup_video(client, item["videoId"])
+            if not track:
+                print(f"NOT FOUND: {item['videoId']}", file=sys.stderr)
+                continue
+            item = {**item, "label": f"{track['artist']} - {track['title']}", "duration": track.get("duration_seconds")}
+        if audio_queue.add(item["videoId"], item["label"], item["duration"], priority):
+            print(f"queued {item['label']} ({item['videoId']})")
+    print(f"{audio_queue.added_count()} of {len(items)} track(s) queued; the rest are already analysed "
+          "or queued, failed before, or didn't resolve. Run datarepo.sh save to send them.")
+    return 0
 
 
 def library_items(features: dict[str, dict], used: UsedTracks) -> list[dict]:
@@ -218,7 +256,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--playlist", metavar="PLAYLIST_ID", help="analyze every track in a live playlist")
     parser.add_argument("--similar-to", metavar="TRACK", help="rank the other tracks by sonic similarity to this one")
     parser.add_argument("--library", action="store_true", help="list fully analysed tracks that are free to use (see above), then exit")
-    parser.add_argument("--protocol", metavar="PROTOCOL_JSON", help="with --library: the protocol whose exclude lists and segments apply")
+    parser.add_argument("--protocol", metavar="PROTOCOL_JSON", help="with --library or --pools: the protocol whose lists apply")
+    parser.add_argument("--pools", action="store_true", help="also take every track in the protocol's candidate_playlists")
+    parser.add_argument("--queue", action="store_true", help="queue the tracks for a full analysis at home (see above), then exit")
+    parser.add_argument("--priority", choices=audio_queue.PRIORITIES, default="ahead",
+                        help="with --queue: 'session' tracks are analysed before 'ahead' ones (default: ahead)")
     parser.add_argument("--transitions", action="store_true", help="also report each adjacent pair (loudness rise, arousal change, tempo, key)")
     parser.add_argument("--json", action="store_true", help="print full feature dicts as JSON instead of the table")
     parser.add_argument("--refresh", action="store_true", help="re-analyze even if cached")
@@ -227,9 +269,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "(voice that needs restricting), 'ok' (no voice, or only unobtrusive "
                              "background), or 'clear' to forget it. Verdicts override the detector.")
     args = parse_args_with_video_ids(parser, argv)
-    if args.library and (args.tracks or args.plan or args.playlist):
+    if args.pools and not args.protocol:
+        parser.error("--pools needs --protocol")
+    if args.library and (args.tracks or args.plan or args.playlist or args.pools):
         parser.error("--library lists every free track; don't give it tracks")
-    if not (args.library or args.tracks or args.plan or args.playlist):
+    if not (args.library or args.tracks or args.plan or args.playlist or args.pools):
         parser.error("give track queries/videoIds, --plan, --playlist, or --library")
     return args
 
@@ -244,6 +288,10 @@ def main() -> int:
         items += plan_items(client, args.plan)
     if args.playlist:
         items += playlist_items(client, args.playlist)
+    if args.pools:
+        items += pool_items(client, args.protocol)
+    if args.queue:
+        return cmd_queue(client, items, args.priority)
     if args.mark_voice:
         verdict = None if args.mark_voice == "clear" else args.mark_voice
         for item in items:
