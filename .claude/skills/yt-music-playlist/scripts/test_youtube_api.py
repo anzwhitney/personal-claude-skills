@@ -55,11 +55,11 @@ class RequestShapesTest(unittest.TestCase):
     def test_create_maps_privacy(self):
         session = FakeSession(FakeResponse(200, {"id": "PLnew"}))
         writer = DataApiWriter(session)
-        self.assertEqual(writer.create("Ketamine — Water", "desc", "UNLISTED"), "PLnew")
+        self.assertEqual(writer.create("Mix — Water", "desc", "UNLISTED"), "PLnew")
         call = session.calls[0]
         self.assertEqual((call["method"], call["url"]), ("POST", f"{youtube_api.API_BASE}/playlists"))
         self.assertEqual(call["params"], {"part": "snippet,status"})
-        self.assertEqual(call["json"], {"snippet": {"title": "Ketamine — Water", "description": "desc"},
+        self.assertEqual(call["json"], {"snippet": {"title": "Mix — Water", "description": "desc"},
                                         "status": {"privacyStatus": "unlisted"}})
         self.assertEqual(writer.units_used, 50)
 

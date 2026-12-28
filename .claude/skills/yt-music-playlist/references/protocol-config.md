@@ -69,5 +69,5 @@ phase names, no timing/diversity checks, vocal detection off).
 - **`audio_policy`**: opts into audio-content analysis (see `audio-analysis.md`). Omit it
   entirely, and no audio work happens. A segment entry may also carry `"arc": "rising"` or
   `"falling"` for the intensity-arc check, and `"arousal_range": [lo, hi]`, which only
-  `analyze_tracks.py --library` uses, to count the analysed tracks that suit the segment. (The
-  ketamine protocol's are the 10th-90th percentiles of its first 9 finalized sessions.)
+  `analyze_tracks.py --library` uses, to count the analysed tracks that suit the segment. One way
+  to choose them: the 10th-90th percentiles of each segment in the playlists already finalized.
