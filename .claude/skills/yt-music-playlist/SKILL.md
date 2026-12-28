@@ -146,7 +146,7 @@ invokes this skill's `build_playlist.py` with it.
    `scripts/build_playlist.py [--protocol PATH] --sync PLAYLIST_ID --plan plan.json --dry-run`
    to preview, then without `--dry-run` to apply. This reconciles the live playlist to the plan
    with the fewest edits: the dry-run lists each remove, insert and move and its quota cost
-   (50 units each). `--full-replace` empties and refills it instead, at ~50 units per track
+   (50 units each). `--full-replace` adds every track again, then removes the old ones, at ~50 units per track
    removed and added. Pinned entries resolve to the same tracks, so only the entries you changed
    are re-searched. Repeat steps 6-7 as needed.
 

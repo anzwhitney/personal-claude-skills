@@ -78,7 +78,7 @@ without any credentials. Two things unauthenticated reads lack: `setVideoId` (it
   for up to 10 s, and repairs only when repeated reads agree on a wrong order.
 - `--sync` computes the fewest edits (`scripts/sync_ops.py`: keep a longest common
   subsequence, move misplaced copies, delete the rest, insert what's missing) and verifies
-  afterwards. `--full-replace` empties and refills instead.
+  afterwards. `--full-replace` adds every track again, then removes the old ones.
 - Every live run prints `Data API units used: N (~M% of 10,000/day)`. No method deletes a
   playlist: delete throwaways by hand in YouTube Music.
 - Data API playlists are ordinary `PL…` playlists, the same objects ytmusicapi created, so
@@ -168,7 +168,7 @@ too. To build one over multiple days:
    with `quotaExceeded`, keeping the tracks added so far, and prints the playlist's id.
 3. Each following day, run `--sync PLAYLIST_ID` with the same plan. It adds only what's missing,
    so it's safe to repeat. Never create it again, and don't use `--full-replace`, which would
-   spend the quota removing tracks.
+   spend the quota adding tracks again.
 4. When a sync finishes without an error, the playlist is complete.
 
 The quota is shared by everything written that day, so other playlists' creates and syncs wait
@@ -190,8 +190,8 @@ YTM_WRITER=browser python3 build_playlist.py --plan plan.json
 - All tracks are added in one request. That's only been used for session-length playlists, and
   YouTube may have limits of its own, so check a big one with `--show`: this writer doesn't verify
   the result itself.
-- `--sync` removes every track and adds them all again, instead of changing only what differs. If
-  it stops halfway, run it again.
+- `--sync` adds every track again, then removes the old ones, instead of changing only what differs.
+  If it stops halfway, the playlist may hold both; run it again.
 - To finish a playlist that ran out of quota partway, `--sync` it once with `YTM_WRITER=browser`.
 
 ### Setting up the cookies
@@ -244,8 +244,7 @@ The write calls below are used only by the `YTM_WRITER=browser` fallback (`ytm.B
   `setVideoId`. `setVideoId` is only available from `get_playlist()` (search results don't have
   it) — fetch the live playlist first if you need to remove specific items.
 - **Reordering.** `edit_playlist(playlistId, moveItem=(setVideoId, before_setVideoId))` moves
-  one item (confirmed live, 2026-12-15), but the scripts don't use it: with the browser writer,
-  `--sync` removes everything and re-adds in plan order. Don't hand-edit a playlist through any
+  one item (confirmed live, 2026-12-15), but the scripts don't use it with the browser writer. Don't hand-edit a playlist through any
   of these calls: put known videoIds in the plan and `--sync` instead, so the phase,
   diversity, lyrics and boundary checks still run.
 - `get_playlist(playlistId, limit=None)` -> dict including a `tracks` list (each with

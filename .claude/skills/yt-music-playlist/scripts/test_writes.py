@@ -33,14 +33,14 @@ class FakeWriter:
     counts_units = True
 
     def __init__(self, playlists=None, scramble_inserts=False):
+        self._n = 0
         self.playlists = {pid: [self._new(pid, v) for v in vids] for pid, vids in (playlists or {}).items()}
         self.calls = []
         self.units_used = 0
         self.scramble_inserts = scramble_inserts
-        self._n = 0
 
     def _new(self, pid, vid):
-        self._n = getattr(self, "_n", 0) + 1
+        self._n += 1
         return {"item_id": f"it{self._n}", "videoId": vid, "playlistId": pid}
 
     def list_my_playlists(self):
@@ -284,7 +284,7 @@ class WritesTest(Base):
         writer = FakeWriter({"PL1": live})
         rc, out = self.sync(writer, live, ["aaaaaaaaaa1", "bbbbbbbbbb2"], full_replace=True)
         self.assertEqual(writer.vids("PL1"), ["aaaaaaaaaa1", "bbbbbbbbbb2"])
-        self.assertEqual([c[0] for c in writer.calls if c[0] != "list"], ["delete", "delete", "insert", "insert"])
+        self.assertEqual([c[0] for c in writer.calls if c[0] != "list"], ["insert", "insert", "delete", "delete"])
 
     def test_quota_warning(self):
         live = ["aaaaaaaaaa1", "bbbbbbbbbb2"]
@@ -369,6 +369,8 @@ class BrowserWriterTest(Base):
         writer.yt = mock.Mock()
         writer.yt.get_playlist.return_value = {"tracks": tracks}
         writer.yt.create_playlist.return_value = "PLnew"
+        writer.yt.add_playlist_items.return_value = {"status": "STATUS_SUCCEEDED", "playlistEditResults": []}
+        writer.yt.remove_playlist_items.return_value = "STATUS_SUCCEEDED"
         return writer
 
     def test_create_is_one_batch_add(self):
@@ -386,6 +388,23 @@ class BrowserWriterTest(Base):
         writer.yt.remove_playlist_items.assert_called_once_with("PL1", live)
         writer.yt.add_playlist_items.assert_called_once_with("PL1", videoIds=["aaaaaaaaaa1", "cccccccccc3"],
                                                              duplicates=True)
+
+    def test_rejected_add_keeps_the_old_tracks(self):
+        live = [{"videoId": "aaaaaaaaaa1", "setVideoId": "S1"}]
+        writer = self.browser(live)
+        writer.yt.add_playlist_items.return_value = {"status": "STATUS_FAILED"}
+        with mock.patch.object(ytm.time, "sleep"), self.assertRaisesRegex(ytm.WriteRejected, "STATUS_FAILED"):
+            self.sync(writer, ["aaaaaaaaaa1"], ["bbbbbbbbbb2"])
+        writer.yt.remove_playlist_items.assert_not_called()
+
+    def test_rejected_remove_or_create_is_an_error(self):
+        writer = self.browser([])
+        writer.yt.remove_playlist_items.return_value = "STATUS_FAILED"
+        with self.assertRaises(ytm.WriteRejected):
+            writer.delete_all("PL1", [{"videoId": "aaaaaaaaaa1", "item_id": "S1"}])
+        writer.yt.create_playlist.return_value = {"error": "x"}
+        with self.assertRaises(ytm.WriteRejected):
+            writer.create("T")
 
 
 if __name__ == "__main__":

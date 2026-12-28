@@ -109,6 +109,7 @@ from ytm import (
     format_mmss,
     get_reader,
     PlaylistUnreadable,
+    WriteRejected,
     get_used_tracks,
     get_writer,
     is_likely_vocal_title,
@@ -998,8 +999,9 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
     current_items = writer.list_items(playlist_id)
     if full_replace or not writer.diff_sync:
         _warn_if_costly(writer, UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target))
-        writer.delete_all(playlist_id, current_items)
+        # Adds first, so a failed one leaves the old tracks in place.
         writer.add_all(playlist_id, target)
+        writer.delete_all(playlist_id, current_items)
         summary = f"replaced {len(current_items)} track(s) with {len(target)} from the plan"
     else:
         ops = plan_sync_ops(current_items, target)
@@ -1030,7 +1032,7 @@ def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[st
                     full_replace: bool) -> None:
     """What a live sync would do, and its Data API cost."""
     if not full_replace and _browser_writer():
-        print("\n(YTM_WRITER=browser: a live sync removes and re-adds every track; what follows is "
+        print("\n(YTM_WRITER=browser: a live sync adds every track again, then removes the old ones; what follows is "
               "what the Data API writer would do. The browser writer uses no Data API units.)")
     if full_replace:
         units = UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target) + SYNC_LISTS * UNIT_COSTS["list"]
@@ -1149,7 +1151,7 @@ def main() -> int:
     parser.add_argument("--pin", action="store_true", help=argparse.SUPPRESS)  # the default now; kept so old commands work
     parser.add_argument("--show", metavar="PLAYLIST_ID", help="print a live playlist's current timeline (with videoIds), then exit")
     parser.add_argument("--sync", metavar="PLAYLIST_ID", help="reconcile a live, not-yet-finalized playlist to --plan with the fewest edits (a dry-run lists them and their quota cost)")
-    parser.add_argument("--full-replace", action="store_true", help="with --sync: remove every track and re-add the plan's (the old algorithm; costs ~50 Data API units per track removed and added)")
+    parser.add_argument("--full-replace", action="store_true", help="with --sync: add all the plan's tracks, then remove the old ones (the old algorithm; costs ~50 Data API units per track removed and added)")
     parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the protocol's candidate_playlists plus the exclude-list's finished playlists")
     parser.add_argument("--prune-unavailable", nargs="*", metavar="PLAYLIST_ID", help="remove unavailable tracks (honors --dry-run); with no ids, prunes the protocol's candidate_playlists only")
     parser.add_argument("--finalize", metavar="PLAYLIST_ID", help="record a playlist's tracks as used so they won't be reused in future runs, then exit")
@@ -1242,6 +1244,6 @@ def main() -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (PlaylistUnreadable, CredentialsError, DataApiError, QuotaExceeded) as exc:
+    except (PlaylistUnreadable, CredentialsError, DataApiError, QuotaExceeded, WriteRejected) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)

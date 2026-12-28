@@ -171,6 +171,17 @@ def _reader_class():
 get_client = get_reader
 
 
+class WriteRejected(RuntimeError):
+    """YouTube Music answered a browser-cookie write without doing it."""
+
+
+def _accepted(response: Any) -> None:
+    """ytmusicapi returns a rejected write's response instead of raising."""
+    status = response.get("status") if isinstance(response, dict) else response
+    if "SUCCEEDED" not in str(status):
+        raise WriteRejected(f"YouTube Music rejected the write: {str(response)[:200]}")
+
+
 class BrowserWriter:
     """Playlist writes through ytmusicapi with browser-cookie auth
     (YTM_WRITER=browser): a local fallback for bulk writes, since it doesn't
@@ -198,14 +209,17 @@ class BrowserWriter:
                  "playlistId": playlist_id} for i, t in enumerate(tracks)]
 
     def create(self, title: str, description: str = "", privacy: str = "UNLISTED") -> str:
-        return self.yt.create_playlist(title=title, description=description, privacy_status=privacy)
+        created = self.yt.create_playlist(title=title, description=description, privacy_status=privacy)
+        if not isinstance(created, str):
+            raise WriteRejected(f"YouTube Music didn't create the playlist: {str(created)[:200]}")
+        return created
 
     def add_all(self, playlist_id: str, video_ids: list[str], attempts: int = 3) -> None:
         """One batch add. It can transiently 409 right after create_playlist
         (observed empirically), so retry with backoff."""
         for attempt in range(1, attempts + 1):
             try:
-                self.yt.add_playlist_items(playlist_id, videoIds=video_ids, duplicates=True)
+                _accepted(self.yt.add_playlist_items(playlist_id, videoIds=video_ids, duplicates=True))
                 return
             except Exception:  # noqa: BLE001
                 if attempt == attempts:
@@ -222,7 +236,7 @@ class BrowserWriter:
     def delete_all(self, playlist_id: str, items: list[dict[str, Any]]) -> None:
         videos = [{"videoId": i["videoId"], "setVideoId": i["item_id"]} for i in items if i.get("item_id")]
         if videos:
-            self.yt.remove_playlist_items(playlist_id, videos)
+            _accepted(self.yt.remove_playlist_items(playlist_id, videos))
 
     def move(self, item: dict[str, Any], position: int) -> None:
         raise NotImplementedError("the browser writer syncs by full replace, not moves")
