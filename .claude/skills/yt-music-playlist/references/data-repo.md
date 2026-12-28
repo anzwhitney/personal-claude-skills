@@ -13,7 +13,7 @@ personal-playlist-data/
     plans/                       # <YYYY-MM-DD>-<slug>.json
     audio-queue/                 # tracks waiting for a full analysis at home
   ketamine-infusion-playlist/
-    exclude-playlists.json  exclude-tracks.json
+    exclude-playlists.json  exclude-tracks.json  candidate-playlists.json
     plans/                       # <YYYY-MM-DD>-<theme-slug>.json, pinned by dry-runs
 ```
 
@@ -43,7 +43,7 @@ run in **legacy mode**: data stays in the old `~/.local/share` paths, plans go t
 What goes where:
 
 - Engine caches and voice verdicts: `<data root>/yt-music-playlist/`.
-- Exclude lists: `<data root>/<protocol "data_subdir">/`. The ketamine protocol uses
+- Exclude lists and candidate pools: `<data root>/<protocol "data_subdir">/`. The ketamine protocol uses
   `ketamine-infusion-playlist`. `--exclude-dir` still overrides it, and the protocol's
   `exclude_dir` is the legacy fallback.
 - Plans: `ytm.plans_dir(subdir)`, i.e. `<data root>/<subdir>/plans/`.
@@ -56,7 +56,7 @@ What goes where:
 `scripts/datarepo.sh` keeps it in sync:
 
 - `datarepo.sh pull` at session start.
-- `datarepo.sh save "<message>"` after a live create or sync, `--finalize`, exclude-list edits,
+- `datarepo.sh save "<message>"` after a live create or sync, `--finalize`, exclude-list or pool edits,
   `--mark-voice`, or an analysis run that grew the caches or queued tracks. It commits everything, rebases onto
   the remote and pushes, **straight to the data repo's default branch**: it's single-user data,
   and a branch per session would leave the next session reading stale exclude lists.

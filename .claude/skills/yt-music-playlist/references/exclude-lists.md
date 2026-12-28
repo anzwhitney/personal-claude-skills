@@ -7,7 +7,9 @@ when an exclude-dir is available, and is per-consumer, not global: each skill bu
 engine (or an ad hoc request that wants it) picks its own dir, which holds two files:
 `exclude-playlists.json` (`{"id", "name"}` entries, managed by
 `--add-exclude`/`--remove-exclude`/`--finalize`) and `exclude-tracks.json` (`{"videoId", "name",
-"duration_seconds"}` entries, managed by `--add-exclude-track`/`--list-exclude-tracks`).
+"duration_seconds"}` entries, managed by `--add-exclude-track`/`--list-exclude-tracks`). Candidate
+pools, the opposite (playlists to draw *from*), sit beside them in `candidate-playlists.json`; see
+`protocol-config.md`.
 `ytm.get_used_tracks(client, exclude_dir)` unions both, fetching each excluded playlist's
 current contents live.
 
