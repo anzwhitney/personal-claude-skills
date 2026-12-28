@@ -126,6 +126,16 @@ def _is_later_movement(title: str) -> bool:
     return bool(_NUMERAL.match(title)) or {w for w in fold(title).split() if not w.isdigit()} <= _MOVEMENT_WORDS
 
 
+def _missing_numbers(work: str, tracks: list[dict[str, Any]]) -> list[str]:
+    """The numbers in a work's catalogue range, such as HWV 348-350, that no track states."""
+    stated: dict[str, set[str]] = {}
+    for t in tracks:
+        for name, numbers in work_ids(t["query"])["catalogue"].items():
+            stated.setdefault(name, set()).update(numbers)
+    return [f"{name.upper()} {n}" for name, numbers in work_ids(work)["range"].items()
+            for n in sorted(numbers - stated.get(name, set()))]
+
+
 def pick_tracks(work: dict[str, Any], albums: list[dict[str, Any]],
                 tracklists: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """The work's result fields, from the album with the most "ok" tracks,
@@ -153,6 +163,9 @@ def pick_tracks(work: dict[str, Any], albums: list[dict[str, Any]],
         if not fold(work.get("composer")):
             notes.append("no composer given, so the work could be another's")
         most = max((n for b, n in sizes.items() if b != best["matched_album"]["browseId"]), default=0)
+        absent = _missing_numbers(work["work"], best["tracks"])
+        if absent:
+            notes.append("no playable track found for " + ", ".join(absent))
         if most > len(best["tracks"]):
             notes.append(f"another album has {most} tracks of it, so this may be incomplete")
         if unread:

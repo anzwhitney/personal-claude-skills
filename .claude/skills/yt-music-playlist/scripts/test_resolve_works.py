@@ -105,6 +105,16 @@ class PickTracksTest(unittest.TestCase):
         albums = [{"browseId": str(n), "title": f"Album {n}", "artists": ["Rachel Podger"]} for n in range(len(tracklists))]
         return resolve_works.pick_tracks({**self.WORK, **work}, albums, {str(n): {"unavailable": [], **t} for n, t in enumerate(tracklists) if t})
 
+    def test_every_number_in_a_range_must_be_found(self):
+        suites = [track(f"Water Music, HWV {n}: I. Allegro") for n in (348, 349, 350)]
+        work = {"work": "Water Music, HWV 348-350", "composer": None}
+        self.assertNotIn("HWV", self.pick({"tracks": suites}, **work)["note"])
+        got = self.pick({"tracks": suites[:1]}, **work)
+        self.assertEqual(got["status"], "check")
+        self.assertIn("no playable track found for HWV 349, HWV 350", got["note"])
+        both = self.pick({"tracks": [track("Sonata, K. 331: I. Andante")]}, work="Sonata, K. 331 (K. 300i)")
+        self.assertEqual(both["status"], "ok", "two numbers for one piece")
+
     def test_unread_album_is_an_error_or_needs_checking(self):
         other = {"tracks": [track("Cello Suite, BWV 1007")]}
         got = self.pick(None, other)
