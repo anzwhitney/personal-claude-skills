@@ -48,7 +48,7 @@ No-reuse tracking is opt-in and per-consumer when used; see `exclude-lists.md`.
 | `YTM_PY` | `~/.local/share/yt-music-playlist/venv/bin/python3` | The python consuming skills run scripts with. |
 | `YTM_READ_AUTH` | unset | `browser` makes reads use the browser auth file too. A temporary debugging hatch; normally unneeded. |
 | `YTM_GOOGLE_OAUTH_JSON` | unset | Data API credentials as JSON (cloud); else `$YTM_STATE_DIR/google-oauth.json`. |
-| `YTM_WRITER` | `dataapi` | Playlist write backend: `dataapi`, or `browser` (browser cookies; temporary local fallback). |
+| `YTM_WRITER` | `dataapi` | Playlist write backend: `dataapi`, or `browser` (browser cookies, no quota; local fallback for bulk writes). |
 | `YTM_QUOTA_WARN_UNITS` | `5000` | Warn before a write estimated to cost more Data API units than this. |
 
 ## Reads need no login
@@ -78,7 +78,7 @@ without any credentials. Two things unauthenticated reads lack: `setVideoId` (it
   for up to 10 s, and repairs only when repeated reads agree on a wrong order.
 - `--sync` computes the fewest edits (`scripts/sync_ops.py`: keep a longest common
   subsequence, move misplaced copies, delete the rest, insert what's missing) and verifies
-  afterwards. `--full-replace` empties and refills instead.
+  afterwards. `--full-replace` adds every track again, then removes the old ones.
 - Every live run prints `Data API units used: N (~M% of 10,000/day)`. No method deletes a
   playlist: delete throwaways by hand in YouTube Music.
 - Data API playlists are ordinary `PL…` playlists, the same objects ytmusicapi created, so
@@ -149,6 +149,8 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 |---|---|
 | `--list-playlists` | 1 per 50 playlists |
 | create, 15 tracks (1 playlist + 15 inserts + 1–2 verify lists) | ~802 |
+| create, 100 tracks | ~5,051 |
+| create, 195 tracks (about the most in one day) | ~9,801 |
 | sync, diff-based, k tracks changed | ~100·k + 50 per move + 2–3 (≈ 400–500 for k = 4) |
 | sync, `--full-replace` (15 → 15) | ~1,502 |
 | finalize, add-exclude, dry-runs, search, lyrics, `--show` | 0 |
@@ -156,11 +158,44 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 
 A typical session (create, two syncs, finalize) is ~1,700–2,000 units.
 
-## Auth for writes, legacy (browser-headers method)
+**Playlists of more than about 195 tracks** take multiple days, at 50 units per track. Tell the
+user before curating one, and ask whether they'd rather build it in one go with browser cookies
+("Browser-cookie writes" below; on their own computer only). A dry-run prints the cost and says so
+too. To build one over multiple days:
 
-Temporary local fallback for `YTM_WRITER=browser`; it will be removed once the Data API path
-has been checked live. Never put `browser.json` in a cloud environment: it's a session cookie
-for the whole Google account.
+1. Dry-run until there are no blocking issues, and check any approximate matches.
+2. Create it, ideally right after midnight Pacific with nothing else written that day. It pins
+   every track in the plan, so later days use the same ones, and prints the playlist's id. It stops
+   with `quotaExceeded`, keeping the tracks added so far.
+3. Each following day, run `--sync PLAYLIST_ID` with the same plan. It adds only what's missing,
+   so it's safe to repeat. Never create it again, and don't use `--full-replace`, which would
+   spend the quota adding tracks again.
+4. When a sync finishes without an error, the playlist is complete.
+
+The quota is shared by everything written that day, so other playlists' creates and syncs wait
+too. To leave some for them, cut the plan short that day and add the rest later.
+
+## Browser-cookie writes
+
+**On the user's own computer only.** Never put `browser.json` in a cloud environment: it's a session
+cookie for the whole Google account.
+
+`YTM_WRITER=browser` writes the way the YouTube Music website does, not through the Data API, so it
+uses none of the daily quota. Keep the Data API for everyday writes, and use this for a playlist too
+big for one day's quota:
+
+```bash
+YTM_WRITER=browser python3 build_playlist.py --plan plan.json
+```
+
+- All tracks are added in one request. That's only been used for session-length playlists, and
+  YouTube may have limits of its own, so check a big one with `--show`: this writer doesn't verify
+  the result itself.
+- `--sync` adds every track again, then removes the old ones, instead of changing only what differs.
+  If it stops halfway, the playlist may hold both; run it again.
+- To finish a playlist that ran out of quota partway, `--sync` it once with `YTM_WRITER=browser`.
+
+### Setting up the cookies
 
 `ytmusicapi.setup(filepath=...)` (wrapped by `scripts/setup_auth.py`) prompts the user to
 paste request headers copied from music.youtube.com in the browser and writes them to a JSON
@@ -210,8 +245,7 @@ The write calls below are used only by the `YTM_WRITER=browser` fallback (`ytm.B
   `setVideoId`. `setVideoId` is only available from `get_playlist()` (search results don't have
   it) — fetch the live playlist first if you need to remove specific items.
 - **Reordering.** `edit_playlist(playlistId, moveItem=(setVideoId, before_setVideoId))` moves
-  one item (confirmed live, 2026-12-15), but the scripts don't use it: with the browser writer,
-  `--sync` removes everything and re-adds in plan order. Don't hand-edit a playlist through any
+  one item (confirmed live, 2026-12-15), but the scripts don't use it with the browser writer. Don't hand-edit a playlist through any
   of these calls: put known videoIds in the plan and `--sync` instead, so the phase,
   diversity, lyrics and boundary checks still run.
 - `get_playlist(playlistId, limit=None)` -> dict including a `tracks` list (each with

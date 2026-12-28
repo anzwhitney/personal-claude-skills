@@ -33,14 +33,14 @@ class FakeWriter:
     counts_units = True
 
     def __init__(self, playlists=None, scramble_inserts=False):
+        self._n = 0
         self.playlists = {pid: [self._new(pid, v) for v in vids] for pid, vids in (playlists or {}).items()}
         self.calls = []
         self.units_used = 0
         self.scramble_inserts = scramble_inserts
-        self._n = 0
 
     def _new(self, pid, vid):
-        self._n = getattr(self, "_n", 0) + 1
+        self._n += 1
         return {"item_id": f"it{self._n}", "videoId": vid, "playlistId": pid}
 
     def list_my_playlists(self):
@@ -161,6 +161,24 @@ class WritesTest(Base):
                                         writer_factory=lambda: writer)
         self.assertIn("list=PLnew", out.getvalue())
         self.assertIn("--sync PLnew", err.getvalue())
+
+    def test_approximate_matches_stay_pinned_when_the_quota_runs_out(self):
+        real = build_playlist.build_timeline
+
+        def approximate(*args, **kwargs):
+            phases, issues = real(*args, **kwargs)
+            phases[0]["tracks"][0]["match"]["status"] = "close"
+            return phases, issues
+
+        for command, args in ((build_playlist.cmd_plan, ()), (build_playlist.cmd_sync, ("PL1",))):
+            with self.subTest(command.__name__), mock.patch.object(build_playlist, "build_timeline", approximate):
+                self.plan.write_text(json.dumps({"phases": [{"name": "Tracks", "tracks": ["Max Cooper - Hope"]}]}))
+                writer = FakeWriter({"PL1": []})
+                writer.insert = mock.Mock(side_effect=build_playlist.QuotaExceeded("quota exhausted"))
+                with self.assertRaises(build_playlist.QuotaExceeded):
+                    self.run_cmd(command, Reader({"PL1": []}), *args, str(self.plan),
+                                 build_playlist.load_protocol(None), None, dry_run=False, writer_factory=lambda: writer)
+                self.assertEqual(json.loads(self.plan.read_text())["phases"][0]["tracks"][0]["videoId"], "aaaaaaaaaa1")
 
     def test_missing_credentials_print_one_line_not_a_traceback(self):
         script = Path(build_playlist.__file__)
@@ -284,7 +302,7 @@ class WritesTest(Base):
         writer = FakeWriter({"PL1": live})
         rc, out = self.sync(writer, live, ["aaaaaaaaaa1", "bbbbbbbbbb2"], full_replace=True)
         self.assertEqual(writer.vids("PL1"), ["aaaaaaaaaa1", "bbbbbbbbbb2"])
-        self.assertEqual([c[0] for c in writer.calls if c[0] != "list"], ["delete", "delete", "insert", "insert"])
+        self.assertEqual([c[0] for c in writer.calls if c[0] != "list"], ["insert", "insert", "delete", "delete"])
 
     def test_quota_warning(self):
         live = ["aaaaaaaaaa1", "bbbbbbbbbb2"]
@@ -293,6 +311,58 @@ class WritesTest(Base):
             _, out = self.sync(writer, live, ["cccccccccc3", "dddddddddd4"])
         self.assertIn("over YTM_QUOTA_WARN_UNITS=100", out)
         self.assertEqual(writer.vids("PL1"), ["cccccccccc3", "dddddddddd4"])  # warned, not blocked
+
+    def test_dry_run_says_when_a_create_needs_several_days(self):
+        self.write_plan(["aaaaaaaaaa1", "bbbbbbbbbb2"])
+        args = Reader(), str(self.plan), build_playlist.load_protocol(None), None, True
+        _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+        self.assertIn("would use ~151 ", out)
+        self.assertNotIn("more than one day's quota", out)
+        with mock.patch.object(build_playlist, "DAILY_QUOTA_UNITS", 100):
+            _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+            self.assertIn("takes about 2 days", out)
+            self.assertIn("YTM_WRITER=browser", out)
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "browser"}):
+                _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+        self.assertIn("would use no Data API units", out)
+        self.assertNotIn("more than one day's quota", out)
+
+    def test_playlist_built_over_several_days(self):
+        """Each run stops at the quota; the next sync adds what's missing."""
+        class Limited(FakeWriter):
+            left = 3  # creates + inserts still allowed today
+
+            def _spend(self):
+                if not self.left:
+                    raise build_playlist.QuotaExceeded("quota exhausted")
+                self.left -= 1
+
+            def create(self, *args, **kwargs):
+                self._spend()
+                return super().create(*args, **kwargs)
+
+            def insert(self, *args, **kwargs):
+                self._spend()
+                return super().insert(*args, **kwargs)
+
+        want = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3", "dddddddddd4"]
+        writer = Limited()
+        with self.assertRaises(build_playlist.QuotaExceeded):
+            self.create(writer, want)
+        self.assertEqual(writer.vids("PLnew"), want[:2])
+
+        def sync():
+            return self.run_cmd(build_playlist.cmd_sync, Reader({"PLnew": writer.vids("PLnew")}), "PLnew",
+                                str(self.plan), build_playlist.load_protocol(None), None, False,
+                                writer_factory=lambda: writer)
+
+        writer.left = 1
+        with self.assertRaises(build_playlist.QuotaExceeded):
+            sync()
+        self.assertEqual(writer.vids("PLnew"), want[:3])
+        writer.left = 3
+        self.assertEqual(sync()[0], 0)
+        self.assertEqual(writer.vids("PLnew"), want)
 
     def test_prune_deletes_unavailable_items_by_item_id(self):
         writer = FakeWriter({"PL1": ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]})
@@ -317,6 +387,8 @@ class BrowserWriterTest(Base):
         writer.yt = mock.Mock()
         writer.yt.get_playlist.return_value = {"tracks": tracks}
         writer.yt.create_playlist.return_value = "PLnew"
+        writer.yt.add_playlist_items.return_value = {"status": "STATUS_SUCCEEDED", "playlistEditResults": []}
+        writer.yt.remove_playlist_items.return_value = "STATUS_SUCCEEDED"
         return writer
 
     def test_create_is_one_batch_add(self):
@@ -334,6 +406,23 @@ class BrowserWriterTest(Base):
         writer.yt.remove_playlist_items.assert_called_once_with("PL1", live)
         writer.yt.add_playlist_items.assert_called_once_with("PL1", videoIds=["aaaaaaaaaa1", "cccccccccc3"],
                                                              duplicates=True)
+
+    def test_rejected_add_keeps_the_old_tracks(self):
+        live = [{"videoId": "aaaaaaaaaa1", "setVideoId": "S1"}]
+        writer = self.browser(live)
+        writer.yt.add_playlist_items.return_value = {"status": "STATUS_FAILED"}
+        with mock.patch.object(ytm.time, "sleep"), self.assertRaisesRegex(ytm.WriteRejected, "STATUS_FAILED"):
+            self.sync(writer, ["aaaaaaaaaa1"], ["bbbbbbbbbb2"])
+        writer.yt.remove_playlist_items.assert_not_called()
+
+    def test_rejected_remove_or_create_is_an_error(self):
+        writer = self.browser([])
+        writer.yt.remove_playlist_items.return_value = "STATUS_FAILED"
+        with self.assertRaises(ytm.WriteRejected):
+            writer.delete_all("PL1", [{"videoId": "aaaaaaaaaa1", "item_id": "S1"}])
+        writer.yt.create_playlist.return_value = {"error": "x"}
+        with self.assertRaises(ytm.WriteRejected):
+            writer.create("T")
 
 
 if __name__ == "__main__":
