@@ -6,11 +6,6 @@ under **Resolved**; the full text stays in git history.
 From building a 146-track playlist out of a radio show's online archive, in a cloud session
 (2026-12-28). It worked; these are what slowed it down or had to be done outside the skill.
 
-- **Plan lookups run one at a time, with no progress shown.** Dry-running 146 bare videoIds took
-  1m43s, over a tool call's default 2-minute limit with anything else in the command, and printed
-  nothing until the end when redirected to a file. The live create then repeats every lookup.
-  Look pinned videoIds up in parallel (`analyze_tracks.py --library` already does, with 6
-  workers), flush output, and print a count as it goes.
 - **There's no route from a published track list to videoIds.** Classical listings give composer,
   work, performers and album, with no "Artist - Title" to query, and each work is several
   tracks. A throwaway script did it album first: search albums by album title plus main
@@ -41,3 +36,4 @@ From building a 146-track playlist out of a radio show's online archive, in a cl
 - `analyze_tracks.py` misread videoIds starting with `-` as options (2026-12-03): #18, #20.
 - Searchability, not fit, decided which candidates made the playlist (2026-12-15): #20-#22
   (verified search, and videoIds from analysis go straight into plans).
+- Plan lookups ran one at a time with no progress shown (2026-12-28): #41.

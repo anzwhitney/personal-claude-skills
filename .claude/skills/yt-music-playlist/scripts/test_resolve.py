@@ -1,5 +1,7 @@
 """Resolver escalation and pinning, against a fake ytmusicapi client
 (run: python3 -m unittest discover scripts)."""
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -122,6 +124,34 @@ class Resolve(unittest.TestCase):
         self.assertEqual((t["artist"], t["title"], t["duration_seconds"]), ("Nature Sounds", "Forest Walk", 512))
         self.assertEqual(client.calls, ["watch", "song"])
         self.assertIsNone(ytm.resolve_entry(client, "Thunderbird"))  # 11 chars: read as an id
+
+    def test_lookup_videos_matches_single_lookups(self):
+        client = FakeClient(songs=[song("DUsUQCrXYYY", "Max Cooper", "Hope", "Emergence", 429)])
+        got = ytm.lookup_videos(client, ["DUsUQCrXYYY", "ZGnWdL09Buk", "DUsUQCrXYYY"])
+        self.assertEqual(client.calls.count("watch"), 2)  # one per distinct id
+        self.assertEqual(got, {"DUsUQCrXYYY": ytm.lookup_video(client, "DUsUQCrXYYY"), "ZGnWdL09Buk": None})
+
+    def test_resolve_with_lookups_makes_no_calls(self):
+        client = FakeClient(songs=[song("DUsUQCrXYYY", "Max Cooper", "Hope", "Emergence", 429)])
+        lookups = ytm.lookup_videos(client, ["DUsUQCrXYYY", "ZGnWdL09Buk"])
+        client.calls.clear()
+        a = ytm.resolve_entry(client, {"query": "Max Cooper - Hope", "videoId": "DUsUQCrXYYY"}, lookups)
+        b = ytm.resolve_entry(client, "DUsUQCrXYYY", lookups)
+        self.assertEqual((a["query"], b["query"]), ("Max Cooper - Hope", None))  # separate copies
+        self.assertIsNone(ytm.resolve_entry(client, "ZGnWdL09Buk", lookups))
+        self.assertEqual(client.calls, [])
+
+    def test_pinned_ids_skips_queries_and_invalid_entries(self):
+        self.assertEqual(ytm.pinned_ids(["A - B", "DUsUQCrXYYY", {"qurey": "x"}, {"videoId": "ZGnWdL09Buk"}, 3]),
+                         ["DUsUQCrXYYY", "ZGnWdL09Buk"])
+
+    def test_progress_counts_long_jobs_only(self):
+        for total, want in ((3, ""), (30, "x: 25/30\nx: 30/30\n")):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                tick = ytm.progress("x", total)
+                for _ in range(total):
+                    tick()
+            self.assertEqual(err.getvalue(), want)
 
     def test_entry_validation(self):
         self.assertEqual(ytm.normalize_entry("A - B")["query"], "A - B")

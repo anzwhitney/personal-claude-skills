@@ -88,7 +88,7 @@ class QueueTest(unittest.TestCase):
         self.features[V1] = FULL
         found = {"artist": "A", "title": "Two", "duration_seconds": 300}
         with mock.patch.object(analyze_tracks, "cached_features", self.features.get), \
-             mock.patch.object(analyze_tracks, "lookup_video", lambda c, v: found if v == V2 else None), \
+             mock.patch.object(ytm, "lookup_video", lambda c, v: found if v == V2 else None), \
              contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             items = [{"videoId": v, "label": v} for v in (V1, V2, "aaaaaaaaaa3")]
             items.append({"videoId": "aaaaaaaaaa4", "label": "A - Wrong", "duration": 1, "mismatch": True})
