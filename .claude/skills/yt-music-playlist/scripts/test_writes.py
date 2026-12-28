@@ -162,6 +162,24 @@ class WritesTest(Base):
         self.assertIn("list=PLnew", out.getvalue())
         self.assertIn("--sync PLnew", err.getvalue())
 
+    def test_approximate_matches_stay_pinned_when_the_quota_runs_out(self):
+        real = build_playlist.build_timeline
+
+        def approximate(*args, **kwargs):
+            phases, issues = real(*args, **kwargs)
+            phases[0]["tracks"][0]["match"]["status"] = "close"
+            return phases, issues
+
+        for command, args in ((build_playlist.cmd_plan, ()), (build_playlist.cmd_sync, ("PL1",))):
+            with self.subTest(command.__name__), mock.patch.object(build_playlist, "build_timeline", approximate):
+                self.plan.write_text(json.dumps({"phases": [{"name": "Tracks", "tracks": ["Max Cooper - Hope"]}]}))
+                writer = FakeWriter({"PL1": []})
+                writer.insert = mock.Mock(side_effect=build_playlist.QuotaExceeded("quota exhausted"))
+                with self.assertRaises(build_playlist.QuotaExceeded):
+                    self.run_cmd(command, Reader({"PL1": []}), *args, str(self.plan),
+                                 build_playlist.load_protocol(None), None, dry_run=False, writer_factory=lambda: writer)
+                self.assertEqual(json.loads(self.plan.read_text())["phases"][0]["tracks"][0]["videoId"], "aaaaaaaaaa1")
+
     def test_missing_credentials_print_one_line_not_a_traceback(self):
         script = Path(build_playlist.__file__)
         env = {k: v for k, v in os.environ.items() if not k.startswith("YTM_")}

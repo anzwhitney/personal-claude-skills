@@ -163,9 +163,10 @@ user before curating one, and ask whether they'd rather build it in one go with 
 ("Browser-cookie writes" below; on their own computer only). A dry-run prints the cost and says so
 too. To build one over multiple days:
 
-1. Dry-run until there are no blocking issues, so the plan has every track pinned.
-2. Create it, ideally right after midnight Pacific with nothing else written that day. It stops
-   with `quotaExceeded`, keeping the tracks added so far, and prints the playlist's id.
+1. Dry-run until there are no blocking issues, and check any approximate matches.
+2. Create it, ideally right after midnight Pacific with nothing else written that day. It pins
+   every track in the plan, so later days use the same ones, and prints the playlist's id. It stops
+   with `quotaExceeded`, keeping the tracks added so far.
 3. Each following day, run `--sync PLAYLIST_ID` with the same plan. It adds only what's missing,
    so it's safe to repeat. Never create it again, and don't use `--full-replace`, which would
    spend the quota adding tracks again.

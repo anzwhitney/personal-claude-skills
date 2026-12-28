@@ -869,7 +869,8 @@ def _report_pins(plan_path: str, plan: dict, resolved_phases: list[dict], dry_ru
     """Pin resolved tracks into the plan file. A dry-run pins only verified
     ("ok") matches, so the live run uses exactly the tracks it checked; an
     approximate match waits for a person to check it. A create or sync also
-    pins approximate matches, which the user approved by running it."""
+    pins approximate matches, which the user approved by running it, and does
+    so before its first write, so a run that stops partway resumes with them."""
     statuses = ("ok",) if dry_run else ("ok", "close")
     n = pin_plan(plan_path, plan, resolved_phases, statuses)
     if n:
@@ -911,6 +912,8 @@ def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dr
     all_video_ids = [t["videoId"] for phase in resolved_phases for t in phase["tracks"]]
 
     writer = _make_writer(writer_factory)
+    if pin:
+        _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     _warn_if_costly(writer, _create_units(len(all_video_ids)))
     playlist_id = writer.create(
         title,
@@ -929,8 +932,6 @@ def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dr
         raise
     print(f"({len(all_video_ids)} tracks added.)")
     _report_units(writer)
-    if pin:
-        _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     print("\nListen to it, then if you want to edit it:")
     print(f"  python3 build_playlist.py --show {playlist_id}")
     if exclude_dir:
@@ -996,6 +997,8 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
         return 0
 
     writer = _make_writer(writer_factory)
+    if pin:
+        _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     current_items = writer.list_items(playlist_id)
     if full_replace or not writer.diff_sync:
         _warn_if_costly(writer, UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target))
@@ -1017,8 +1020,6 @@ def cmd_sync(client, playlist_id: str, plan_path: str, protocol: dict, exclude_d
 
     print(f"\nSynced {playlist_id}: {summary}.")
     _report_units(writer)
-    if pin:
-        _report_pins(plan_path, plan, resolved_phases, dry_run=False)
     if exclude_dir:
         print("Still not finalized -- run --finalize once you confirm it's done.")
     return 0
