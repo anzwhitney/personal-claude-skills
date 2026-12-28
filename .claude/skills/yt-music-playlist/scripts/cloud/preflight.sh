@@ -70,6 +70,7 @@ case "$root" in
     ;;
   *)
     if pulled="$(YTM_PY="$py" bash "$scripts/datarepo.sh" pull 2>&1)"; then
+      printf '%s\n' "$pulled" | grep '^data repo: switched' || true
       status+=("data root $root (pulled)")
     else
       status+=("data root $root (PULL FAILED: $pulled)")

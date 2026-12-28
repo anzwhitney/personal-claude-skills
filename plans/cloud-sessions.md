@@ -663,17 +663,14 @@ Create a **personal** environment named e.g. `playlists` (never organization-sha
      own computer after the Google consent (required for writes).
    - `YTM_DATA_ROOT=<path>` only if X1 shows the clones aren't siblings.
    - `YTM_DATA_REPO_TOKEN=<fine-grained PAT>` only under fallback F1.
-3. **Setup script** (saves minutes per session through the snapshot cache; the path is found
-   because env vars aren't set yet and clone paths aren't documented):
+3. **Setup script** (saves minutes per session through the snapshot cache; the path
+   is the one observed in the first cloud session):
 
    ```bash
    #!/bin/bash
-   s=$(find / -maxdepth 6 -path '*/.claude/skills/yt-music-playlist/scripts/cloud/setup.sh' \
-         -not -path '/proc/*' 2>/dev/null | head -1)
-   [ -n "$s" ] && bash "$s" || true
+   bash /home/user/personal-claude-skills/.claude/skills/yt-music-playlist/scripts/cloud/setup.sh \
+     || echo "playlist setup.sh failed; preflight will retry it"
    ```
-
-   After X1, replace the `find` with the observed path.
 4. **GitHub:** the Claude GitHub App must be installed on `personal-playlist-data` (private)
    unless GitHub is connected via `/web-setup`. Consider branch protection on the skills repo's
    `main` (the proxy doesn't restrict which branches a session pushes); leave the data repo's

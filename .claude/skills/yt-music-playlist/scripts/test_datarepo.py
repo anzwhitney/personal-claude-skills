@@ -123,6 +123,86 @@ class DataRepoScriptTest(unittest.TestCase):
         self.assertEqual((self.root / "x.json").read_text(), '{"mine": 1}\n')
         self.assertTrue((self.root / "wip.json").exists())
 
+    def cloud_checkout(self, *clone_args):
+        """A clone on a claude/ branch with no upstream and no local main."""
+        path = Path(self.tmp.name) / "cloud"
+        subprocess.run(["git", "clone", "-q", *clone_args, self.remote.as_uri(), str(path)], check=True,
+                       capture_output=True, env=self.env)
+        git(path, "config", "user.email", "t@example.com", env=self.env)
+        git(path, "config", "user.name", "T", env=self.env)
+        git(path, "branch", "-q", "--unset-upstream", env=self.env)
+        git(path, "branch", "-qm", "claude/session-x", env=self.env)
+        self.env["YTM_DATA_ROOT"] = str(path)
+        return path
+
+    def branch(self, path):
+        return git(path, "branch", "--show-current", env=self.env).strip()
+
+    def push_from_mine(self, name):
+        (self.root / name).write_text("{}\n")
+        git(self.root, "add", "-A", env=self.env)
+        git(self.root, "commit", "-qm", "theirs", env=self.env)
+        git(self.root, "push", "-q", env=self.env)
+
+    def test_pull_moves_a_cloud_branch_to_the_default_branch(self):
+        path = self.cloud_checkout()
+        self.push_from_mine("new.json")
+        (path / "wip.json").write_text("{}\n")
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.branch(path), "main")
+        self.assertTrue((path / "new.json").exists())
+        self.assertTrue((path / "wip.json").exists())
+
+    def test_pull_when_the_default_branch_already_exists_locally(self):
+        path = self.cloud_checkout()
+        git(path, "branch", "-q", "--no-track", "main", env=self.env)
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.branch(path), "main")
+
+    def test_save_from_a_cloud_branch_pushes_to_the_default_branch(self):
+        path = self.cloud_checkout()
+        self.push_from_mine("new.json")
+        (path / "a.json").write_text("{}\n")
+        result = self.run_script("save", "cloud")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remote_log(), ["cloud", "theirs", "init"])
+        self.assertNotIn("claude/", git(self.remote, "branch", env=self.env))
+
+    def test_save_from_a_shallow_single_branch_cloud_clone(self):
+        git(self.root, "push", "-q", "origin", "main:refs/heads/other", env=self.env)
+        path = self.cloud_checkout("--depth=1", "--single-branch", "--branch", "other")
+        self.push_from_mine("new.json")
+        (path / "a.json").write_text("{}\n")
+        result = self.run_script("save", "cloud")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remote_log(), ["cloud", "theirs", "init"])
+
+    def test_cloud_branch_with_its_own_commits_is_left_alone(self):
+        path = self.cloud_checkout()
+        (path / "a.json").write_text("{}\n")
+        git(path, "add", "-A", env=self.env)
+        git(path, "commit", "-qm", "stray", env=self.env)
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("has commits that aren't on main", result.stderr)
+        self.assertEqual(self.branch(path), "claude/session-x")
+
+    def test_unreachable_remote_is_reported(self):
+        path = self.cloud_checkout()
+        git(path, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"), env=self.env)
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("couldn't fetch the remote's default branch", result.stderr)
+        self.assertEqual(self.branch(path), "claude/session-x")
+
+    def test_other_branches_without_upstream_are_left_alone(self):
+        git(self.root, "switch", "-q", "-c", "experiment", env=self.env)
+        result = self.run_script("pull")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(self.branch(self.root), "experiment")
+
     def test_legacy_mode_is_a_no_op(self):
         env = {k: v for k, v in self.env.items() if k != "YTM_DATA_ROOT"}
         env["YTM_DATA_REPO_NAME"] = "no-such-data-repo-for-tests"
