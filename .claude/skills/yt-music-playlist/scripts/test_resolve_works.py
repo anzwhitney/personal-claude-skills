@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import resolve_works
 import ytm
@@ -30,7 +31,7 @@ class FakeClient:
              "artists": [{"name": a} for a in VIVALDI], "duration_seconds": 200}]}
 
 
-class ResolveWorksTest(unittest.TestCase):
+class TempCacheCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -39,6 +40,8 @@ class ResolveWorksTest(unittest.TestCase):
         self.addCleanup(lambda: (setattr(ytm, "CATALOG_CACHE_FILE", orig[0]), setattr(ytm, "STATE_DIR", orig[1])))
         ytm.STATE_DIR, ytm.CATALOG_CACHE_FILE = self.dir, self.dir / "catalog-cache.json"
 
+
+class ResolveWorksTest(TempCacheCase):
     def resolve(self, client, works):
         path = self.dir / "works.json"
         path.write_text(json.dumps(works))
@@ -60,6 +63,33 @@ class ResolveWorksTest(unittest.TestCase):
     def test_bad_input_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "entry 1"):
             self.resolve(FakeClient(), [{"work": "no album"}])
+
+
+class AlbumCacheTest(TempCacheCase):
+    def cache(self):
+        return json.loads(ytm.CATALOG_CACHE_FILE.read_text())
+
+    def test_keeps_what_another_script_saved_meanwhile(self):
+        class Meanwhile(FakeClient):
+            def get_album(self, browse_id):
+                ytm.CATALOG_CACHE_FILE.write_text(json.dumps(
+                    {"artists": {"UC1": {"fetched": 5, "releases": []}}, "albums": {"other": {"title": "x", "tracks": []}}}))
+                return super().get_album(browse_id)
+        ytm.album_tracklists(Meanwhile(), ["mine"])
+        self.assertEqual(set(self.cache()["albums"]), {"mine", "other"})
+        self.assertIn("UC1", self.cache()["artists"])
+        self.assertEqual([p.name for p in self.dir.iterdir()], ["catalog-cache.json"])
+
+    def test_saves_as_it_goes(self):
+        class Dies(FakeClient):
+            def get_album(self, browse_id):
+                if browse_id == "3":
+                    raise KeyboardInterrupt
+                return {"title": "x", "tracks": [{"title": "Gone", "videoId": None}]}
+        with mock.patch.object(ytm, "ALBUMS_PER_SAVE", 2), self.assertRaises(KeyboardInterrupt), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ytm.album_tracklists(Dies(), ["1", "2", "3"])
+        self.assertEqual(self.cache()["albums"]["1"], {"title": "x", "tracks": []})
 
 
 if __name__ == "__main__":

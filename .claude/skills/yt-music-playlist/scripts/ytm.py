@@ -581,6 +581,7 @@ def is_likely_vocal_title(track: dict[str, Any]) -> bool:
 # See references/ytmusicapi-guide.md "Track resolution".
 CATALOG_CACHE_FILE = STATE_DIR / "catalog-cache.json"
 CATALOG_TTL_SECONDS = 7 * 24 * 3600
+ALBUMS_PER_SAVE = 50  # so stopping a long run keeps most of what it fetched
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 PLAN_ENTRY_KEYS = {"query", "videoId", "album", "duration", "note"}
 
@@ -654,8 +655,17 @@ def _load_catalog_cache() -> dict[str, Any]:
 
 
 def _save_catalog_cache(cache: dict[str, Any]) -> None:
+    """Write `cache`, first adding to it what other scripts have saved since
+    it was loaded. The file is replaced whole, so no one reads half of it."""
     ensure_state_dir()
-    CATALOG_CACHE_FILE.write_text(json.dumps(cache, ensure_ascii=False) + "\n")
+    saved = _load_catalog_cache()
+    cache["albums"] = {**saved["albums"], **cache["albums"]}
+    for artist_id, entry in saved["artists"].items():
+        if entry["fetched"] > cache["artists"].get(artist_id, {}).get("fetched", 0):
+            cache["artists"][artist_id] = entry
+    tmp = CATALOG_CACHE_FILE.with_name(f"{CATALOG_CACHE_FILE.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(cache, ensure_ascii=False) + "\n")
+    tmp.replace(CATALOG_CACHE_FILE)
 
 
 def _find_artist_ids(client, artist: str) -> list[str]:
@@ -715,8 +725,8 @@ def catalog_candidates(client, query: str, artists: list[str] = ()) -> list[dict
 
 
 def _fetch_albums(client, browse_ids, cache: dict[str, Any], label: str | None = None) -> list[str]:
-    """Add the tracklists the catalog cache lacks to it (the caller saves it).
-    Returns the ids it tried to fetch."""
+    """Add the tracklists the catalog cache lacks to it, saving every
+    ALBUMS_PER_SAVE; the caller saves the rest. Returns the ids it tried to fetch."""
     from concurrent.futures import ThreadPoolExecutor
 
     missing = [b for b in dict.fromkeys(browse_ids) if b not in cache["albums"]]
@@ -726,18 +736,21 @@ def _fetch_albums(client, browse_ids, cache: dict[str, Any], label: str | None =
             album = client.get_album(browse_id)
         except Exception:  # noqa: BLE001
             return browse_id, None
+        tracks = album.get("tracks") or []
         return browse_id, {"title": album.get("title"), "tracks": [
             {"videoId": t.get("videoId"), "title": t.get("title"),
              "artists": [{"name": a.get("name")} for a in t.get("artists") or []],
              "duration_seconds": t.get("duration_seconds")}
-            for t in album.get("tracks") or [] if t.get("videoId")]}
+            for t in tracks if t.get("videoId")]}
 
     if missing:
         tick = progress(label, len(missing)) if label else None
         with ThreadPoolExecutor(max_workers=8) as pool:
-            for browse_id, data in pool.map(fetch, missing):
+            for n, (browse_id, data) in enumerate(pool.map(fetch, missing), 1):
                 if data is not None:
                     cache["albums"][browse_id] = data
+                if n % ALBUMS_PER_SAVE == 0:
+                    _save_catalog_cache(cache)
                 if tick:
                     tick()
     return missing
