@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code statusline
-# Shows: active model, 5h/7d rate-limit usage (%), and context usage as a fallback
-# when weekly "credits used" data is not exposed to statusline scripts.
+# Shows: active model, 5h/7d rate-limit usage (%), context usage as a % of the
+# auto-compact window, and the current repo/branch or directory.
 
 input=$(cat)
 
@@ -44,17 +44,10 @@ if [ -n "$week_pct" ]; then
   fi
 fi
 
-# Fallback when no rate-limit data is available yet (e.g. first turn of a
-# session, or account without Claude.ai subscription usage reporting):
-# show context window usage instead, since that's the closest real signal
-# statusline scripts can access.
+# No rate-limit data yet (before the session's first API response), or none
+# at all (accounts without Claude.ai subscription usage reporting).
 if [ -z "$usage" ]; then
-  ctx_used=$(echo "$input" | jq -r '.context_window.used_percentage // empty')
-  if [ -n "$ctx_used" ]; then
-    usage="ctx:$(printf '%.0f' "$ctx_used")%"
-  else
-    usage="usage: n/a"
-  fi
+  usage="5h:– 7d:–"
 fi
 
 # --- Auto-compact window usage -------------------------------------------
