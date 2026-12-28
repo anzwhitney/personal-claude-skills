@@ -198,6 +198,13 @@ class WorkerTest(unittest.TestCase):
         self.run_worker()
         self.assertEqual(self.commits()[:3], ["Home analysis: 1 track(s)", "Home analysis: 5 track(s)",
                                               "Home analysis: 1 track(s)"])
+        body = self.run_git(self.remote, "log", "-1", "--skip=1", "--format=%b", "main")
+        self.assertEqual(body.strip().splitlines(),
+                         ["Analysed:"] + [f"- A - {v} ({v})" for v in IDS[1:6]])
+
+    def test_commit_message(self):
+        self.assertEqual(worker.commit_message({IDS[0]: ({}, {})}), f"Home analysis: 1 track(s)\n\nAnalysed:\n- {IDS[0]}")
+        self.assertEqual(worker.commit_message({}), "Home analysis: record failed tracks")
 
     def test_refuses_a_repo_that_isnt_the_data_repo(self):
         (self.user / ".ytm-data-root").unlink()

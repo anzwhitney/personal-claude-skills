@@ -126,6 +126,15 @@ def data_repo_url() -> str | None:
     return result.stdout.strip() or None
 
 
+def commit_message(results: dict[str, tuple[dict, dict]]) -> str:
+    """Names the tracks this commit adds to the cache, so `git log` shows when
+    each one arrived. Failures are left out: failed.json records them."""
+    if not results:
+        return "Home analysis: record failed tracks"
+    names = (f"- {feats['label']} ({v})" if feats.get("label") else f"- {v}" for v, (feats, _) in results.items())
+    return f"Home analysis: {len(results)} track(s)\n\nAnalysed:\n" + "\n".join(names)
+
+
 def load_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text()) if path.exists() else {}
 
@@ -211,8 +220,7 @@ class Worker:
                 write_text(self.failed_file(), dump_per_line(updated))
             self.clear_finished_requests()
             try:
-                self.repo.commit_and_push(f"Home analysis: {len(results)} track(s)"
-                                          + (f", {len(failures)} failed" if failures else ""))
+                self.repo.commit_and_push(commit_message(results))
                 return
             except GitError:
                 if attempt == PUSH_ATTEMPTS:
