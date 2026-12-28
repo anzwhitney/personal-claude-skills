@@ -144,19 +144,19 @@ def _strip_ids(title: str) -> str:
 
 
 def _composer_named(composer: str, title: str, artists: list[str]) -> bool:
-    """Whether the composer's surname is in the title or an artist's name.
-    For the Bachs and other shared surnames, a credited artist with that
-    surname must also agree on the initials, as far as both give them."""
+    """Whether the title or an artist's name has the composer's surname. For
+    the Bachs and other shared surnames, the forenames written before it must
+    also agree on the initials, if any mention has them. An ensemble such as
+    "Bach Collegium Japan" doesn't count."""
     names = fold(composer).split()
     if not names:
         return True
     surname = names[-1]
-    same = [fold(a).split() for a in artists if surname in fold(a).split()]
-    if same:
-        ours = "".join(n[0] for n in names[:-1])
-        theirs = ["".join(n[0] for n in a[:a.index(surname)]) for a in same]
-        return any(ours.startswith(t) or t.startswith(ours) for t in theirs)
-    return surname in fold(title).split()
+    ours = "".join(n[0] for n in names[:-1])
+    mentions = [a for a in (fold(a).split() for a in artists) if a and a[-1] == surname]
+    mentions += [p[:p.index(surname) + 1] for p in (fold(p).split() for p in re.split(r"[:;,()\[\]]", title)) if surname in p]
+    initials = ["".join(n[0] for n in m[:-1]) for m in mentions]
+    return bool(initials) and any(ours.startswith(t) or t.startswith(ours) for t in [t for t in initials if t] or [""])
 
 
 def album_match(album: str, performers: list[str], candidate: dict[str, Any]) -> bool:

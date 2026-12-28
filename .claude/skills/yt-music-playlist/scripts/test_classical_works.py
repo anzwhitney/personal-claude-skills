@@ -76,6 +76,11 @@ class MatchWorkTest(unittest.TestCase):
         self.assertEqual(self.match(work, "J.S. Bach", title, ["Johann Sebastian Bach"]), "ok")
         self.assertEqual(self.match(work, "J.S. Bach", title, ["Johann Christian Bach"]), "check")
         self.assertEqual(self.match(work, "J.S. Bach", title, ["Someone Else"]), "check")
+        self.assertEqual(self.match(work, "J.S. Bach", title, ["Johann Christian Bach", "Bach Collegium Japan"]), "check")
+        self.assertEqual(self.match(work, "J.S. Bach", f"C.P.E. Bach: {title}", ["Someone Else"]), "check")
+        self.assertEqual(self.match(work, "J.S. Bach", f"Bach: {title}", ["Carl Philipp Emanuel Bach"]), "check")
+        for prefix in ("Bach", "J.S. Bach", "J. S. Bach", "Bach, J.S.", "Johann Sebastian Bach"):
+            self.assertEqual(self.match(work, "J.S. Bach", f"{prefix}: {title}", ["Bach Collegium Japan"]), "ok", prefix)
 
 
 class AlbumMatchTest(unittest.TestCase):
