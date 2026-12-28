@@ -22,6 +22,13 @@
 - Feedback on a skill in this repo (it misled you, lacked something, or a script
   misbehaved) goes in `usage-feedback/<skill-name>.md`, committed straight to `main`.
   Don't send it to a coordinator session or a `~/.claude/skill-feedback/` file.
+- Each file lists open feedback first and a `## Resolved` section at the end.
+  The PR that fixes an entry replaces it with a one-line pointer there: what
+  was wrong, the date it was reported, and the PR number(s), e.g. `- Bare
+  videoIds in plans were searched (2026-12-03): #22`. That pointer is the one
+  feedback edit made on the PR's branch instead of `main`. An entry that's only
+  partly fixed stays open, with a note on what's left. The full report stays in
+  git history.
 
 # Personal data
 - This repo is public. Personal playlist data (exclude lists, plans, voice
