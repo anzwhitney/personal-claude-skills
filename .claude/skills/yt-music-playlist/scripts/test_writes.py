@@ -294,6 +294,53 @@ class WritesTest(Base):
         self.assertIn("over YTM_QUOTA_WARN_UNITS=100", out)
         self.assertEqual(writer.vids("PL1"), ["cccccccccc3", "dddddddddd4"])  # warned, not blocked
 
+    def test_dry_run_says_when_a_create_needs_several_days(self):
+        self.write_plan(["aaaaaaaaaa1", "bbbbbbbbbb2"])
+        args = Reader(), str(self.plan), build_playlist.load_protocol(None), None, True
+        _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+        self.assertIn("would use ~151 ", out)
+        self.assertNotIn("more than one day's quota", out)
+        with mock.patch.object(build_playlist, "DAILY_QUOTA_UNITS", 100):
+            _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+        self.assertIn("takes about 2 days", out)
+
+    def test_playlist_built_over_several_days(self):
+        """Each run stops at the quota; the next sync adds what's missing."""
+        class Limited(FakeWriter):
+            left = 3  # creates + inserts still allowed today
+
+            def _spend(self):
+                if not self.left:
+                    raise build_playlist.QuotaExceeded("quota exhausted")
+                self.left -= 1
+
+            def create(self, *args, **kwargs):
+                self._spend()
+                return super().create(*args, **kwargs)
+
+            def insert(self, *args, **kwargs):
+                self._spend()
+                return super().insert(*args, **kwargs)
+
+        want = ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3", "dddddddddd4"]
+        writer = Limited()
+        with self.assertRaises(build_playlist.QuotaExceeded):
+            self.create(writer, want)
+        self.assertEqual(writer.vids("PLnew"), want[:2])
+
+        def sync():
+            return self.run_cmd(build_playlist.cmd_sync, Reader({"PLnew": writer.vids("PLnew")}), "PLnew",
+                                str(self.plan), build_playlist.load_protocol(None), None, False,
+                                writer_factory=lambda: writer)
+
+        writer.left = 1
+        with self.assertRaises(build_playlist.QuotaExceeded):
+            sync()
+        self.assertEqual(writer.vids("PLnew"), want[:3])
+        writer.left = 3
+        self.assertEqual(sync()[0], 0)
+        self.assertEqual(writer.vids("PLnew"), want)
+
     def test_prune_deletes_unavailable_items_by_item_id(self):
         writer = FakeWriter({"PL1": ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]})
         reader = Reader({"PL1": ["aaaaaaaaaa1", "bbbbbbbbbb2", "cccccccccc3"]}, unavailable={"bbbbbbbbbb2"})

@@ -149,12 +149,28 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 |---|---|
 | `--list-playlists` | 1 per 50 playlists |
 | create, 15 tracks (1 playlist + 15 inserts + 1–2 verify lists) | ~802 |
+| create, 100 tracks | ~5,051 |
+| create, 195 tracks (about the most in one day) | ~9,801 |
 | sync, diff-based, k tracks changed | ~100·k + 50 per move + 2–3 (≈ 400–500 for k = 4) |
 | sync, `--full-replace` (15 → 15) | ~1,502 |
 | finalize, add-exclude, dry-runs, search, lyrics, `--show` | 0 |
 | prune-unavailable | 50 per removed track |
 
 A typical session (create, two syncs, finalize) is ~1,700–2,000 units.
+
+**Playlists of more than about 195 tracks** take several days, at 50 units per track. Tell the
+user before curating one. A dry-run prints the cost and says so too. To build one:
+
+1. Dry-run until there are no blocking issues, so the plan has every track pinned.
+2. Create it, ideally right after midnight Pacific with nothing else written that day. It stops
+   with `quotaExceeded`, keeping the tracks added so far, and prints the playlist's id.
+3. Each following day, run `--sync PLAYLIST_ID` with the same plan. It adds only what's missing,
+   so it's safe to repeat. Never create it again, and don't use `--full-replace`, which would
+   spend the quota removing tracks.
+4. When a sync finishes without an error, the playlist is complete.
+
+The quota is shared by everything written that day, so other playlists' creates and syncs wait
+too. To leave some for them, cut the plan short that day and add the rest later.
 
 ## Auth for writes, legacy (browser-headers method)
 
