@@ -3,7 +3,8 @@
 Fixed protocol: 40 min active infusion + 10 min comedown = 50 min total. Times are
 cumulative from infusion start. The phase boundaries (26:00 / 39:00) come from where the Max
 Cooper run falls in the user's hand-curated reference sessions (see `curation-notes.md`). The
-original 35:00 / 45:00 estimates put the Peak ~9 min late. Mirrored in code as `ytm.PHASES`.
+original 35:00 / 45:00 estimates put the Peak ~9 min late. The phase lengths are encoded in
+`protocol.json` (`segments`).
 
 General rules:
 - Gradual intensification into the Peak, then soft emergence — no abrupt dynamic jumps between adjacent tracks.
