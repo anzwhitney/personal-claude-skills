@@ -10,6 +10,9 @@
 # reading stale exclude lists. Never force-pushes. On a rebase conflict, save
 # aborts the rebase, keeps the local commit and exits 3.
 #
+# The videoId-keyed JSON files merge by key (merge_keyed.py), so two machines
+# adding tracks don't conflict. A voice verdict changed on both sides does.
+#
 # Cloud sessions check each repo out on a claude/... branch with no upstream.
 # Both commands first move such a checkout to the default branch.
 #
@@ -66,10 +69,29 @@ use_default_branch() {
   echo "data repo: switched from $cur to $def"
 }
 
+# Register the merge drivers in this clone only. Rewritten on every run, since
+# the python and script paths can move.
+register_merge_drivers() {
+  local attrs driver f
+  driver="'$py' '$here/merge_keyed.py'"
+  git -C "$root" config merge.ytm-cache.driver "$driver --on-conflict ours %O %A %B"
+  git -C "$root" config merge.ytm-lyrics.driver "$driver --on-conflict ours --indented %O %A %B"
+  git -C "$root" config merge.ytm-verdicts.driver "$driver --on-conflict fail %O %A %B"
+  attrs="$(git -C "$root" rev-parse --git-path info/attributes)"
+  [ "${attrs#/}" = "$attrs" ] && attrs="$root/$attrs"
+  mkdir -p "$(dirname "$attrs")"
+  touch "$attrs"
+  for f in "audio-features.json merge=ytm-cache" "audio-embeddings.json merge=ytm-cache" \
+           "lyrics-cache.json merge=ytm-lyrics" "voice-verdicts.json merge=ytm-verdicts"; do
+    grep -qxF "yt-music-playlist/$f" "$attrs" || echo "yt-music-playlist/$f" >>"$attrs"
+  done
+}
+
 cmd="${1:-}"
 case "$cmd" in
   pull)
     use_default_branch
+    register_merge_drivers
     if ! has_upstream; then
       echo "data repo: $root has no upstream branch; not pulling" >&2
       exit 1
@@ -90,6 +112,7 @@ case "$cmd" in
   save)
     msg="${2:?usage: datarepo.sh save \"<commit message>\"}"
     use_default_branch
+    register_merge_drivers
     if [ -n "$(git -C "$root" status --porcelain)" ]; then
       git -C "$root" add -A
       ident=()

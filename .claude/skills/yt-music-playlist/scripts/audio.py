@@ -53,6 +53,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from merge_keyed import dump_per_line
 from ytm import DATA_DIR, STATE_DIR, label_key, same_length
 
 ANALYZER_VERSION = 2
@@ -152,10 +153,8 @@ def _load_json(path: Path) -> dict[str, Any]:
 
 def _save_per_line(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [f"{json.dumps(k)}: {json.dumps(data[k], sort_keys=True, ensure_ascii=False)}"
-             for k in sorted(data)]
     tmp = path.with_suffix(".tmp")
-    tmp.write_text("{\n" + ",\n".join(lines) + "\n}\n")
+    tmp.write_text(dump_per_line(data))
     tmp.replace(path)
 
 
