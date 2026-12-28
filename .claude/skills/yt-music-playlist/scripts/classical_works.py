@@ -76,19 +76,29 @@ def _key(title: str) -> tuple[str, str | None] | None:
     return None
 
 
+def _same_catalogue(work: dict[str, Any], track: dict[str, Any]) -> dict[str, set[str]]:
+    """The catalogue numbers both state, by catalogue."""
+    both = {n: work["catalogue"][n] & track["catalogue"][n] for n in work["catalogue"].keys() & track["catalogue"].keys()}
+    return {name: numbers for name, numbers in both.items() if numbers}
+
+
+def _numbers_differ(work: dict[str, Any], track: dict[str, Any]) -> bool:
+    if any(work[n] and track[n] and work[n] != track[n] for n in ("opus_number", "title_number")):
+        return True
+    # "Concerto No. 8, Op. 6" and "Op. 6 No. 8" are the same numbering.
+    a, b = _all_numbers(work), _all_numbers(track)
+    return bool(work["opus"] is not None and work["opus"] == track["opus"] and a and b and not a & b)
+
+
 def conflict(work: dict[str, Any], track: dict[str, Any]) -> str | None:
     """Why two work_ids() can't be the same work, or None."""
+    same = _same_catalogue(work, track)
     for name in work["catalogue"].keys() & track["catalogue"].keys():
-        if not work["catalogue"][name] & track["catalogue"][name]:
+        if name not in same:
             return f"{name.upper()} differs"
     if work["opus"] is not None and track["opus"] is not None and work["opus"] != track["opus"]:
         return "opus differs"
-    for which in ("opus_number", "title_number"):
-        if work[which] and track[which] and work[which] != track[which]:
-            return "number differs"
-    # "Concerto No. 8, Op. 6" and "Op. 6 No. 8" are the same numbering.
-    a, b = _all_numbers(work), _all_numbers(track)
-    if work["opus"] is not None and work["opus"] == track["opus"] and a and b and not a & b:
+    if not same and _numbers_differ(work, track):
         return "number differs"
     if work["key"] and track["key"]:
         (note_a, mode_a), (note_b, mode_b) = work["key"], track["key"]
@@ -106,16 +116,21 @@ def match_work(work: str, composer: str | None, track: dict[str, Any]) -> tuple[
     """("ok" | "check" | "no", reason) for one album track.
 
     "ok": same catalogue number, or same opus and number. "check": only the
-    words agree, or the composer isn't credited. Listen or look before using."""
+    words agree, the composer isn't credited, or the track may be another
+    piece with the same catalogue number. Listen or look before using."""
     title = track.get("title") or ""
     ids, track_ids = work_ids(work), work_ids(title)
     clash = conflict(ids, track_ids)
     if clash:
         return "no", clash
     credited = composer is None or _composer_named(composer, title, track.get("artists") or [])
-    shared = [n for n in ids["catalogue"].keys() & track_ids["catalogue"].keys()]
-    if shared:
-        return ("ok", f"same {shared[0].upper()}") if credited else ("check", "composer not credited")
+    for name, shared in _same_catalogue(ids, track_ids).items():
+        # The track's number may be a movement ("BWV 140: No. 1, Chorus"), or
+        # another piece of a set with one catalogue number ("D 899: No. 1").
+        # "Cantata No. 140, BWV 140" isn't in a set: its number is the catalogue's.
+        if str(ids["title_number"]) not in shared and _numbers_differ(ids, track_ids):
+            return "check", f"same {name.upper()}, but the number differs"
+        return ("ok", f"same {name.upper()}") if credited else ("check", "composer not credited")
     if ids["opus"] is not None and ids["opus"] == track_ids["opus"] and _all_numbers(ids) & _all_numbers(track_ids):
         return ("ok", "same opus and number") if credited else ("check", "composer not credited")
     words = _words(_strip_ids(work), composer)

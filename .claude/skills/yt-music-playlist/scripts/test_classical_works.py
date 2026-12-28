@@ -51,6 +51,16 @@ class MatchWorkTest(unittest.TestCase):
                      "Violin Concerto in G minor, Op. 4", "Violin Concerto in E"):
             self.assertEqual(self.match(work, "Antonio Vivaldi", SUMMER, VIVALDI), "no", work)
 
+    def test_numbered_part_of_a_catalogue_number(self):
+        def bach(work):
+            return self.match(work, "J.S. Bach", "Wachet auf, BWV 140: No. 1, Chorus", ["Johann Sebastian Bach"])
+        self.assertEqual(bach("Cantata No. 140, BWV 140"), "ok")
+        self.assertEqual(bach("Wachet auf, BWV 140"), "ok")
+        self.assertEqual(self.match("Water Music Suite No. 1, HWV 348", "G.F. Handel", "Water Music, HWV 348: No. 3, Air",
+                                    ["George Frideric Handel"]), "check")
+        self.assertEqual(self.match("Impromptu No. 3 in G-flat, D 899", "Schubert", "Impromptus, D 899: No. 1 in C Minor",
+                                    ["Franz Schubert"]), "no")
+
     def test_opus_number_written_either_way(self):
         title, artists = 'Corelli: Concerto grosso in G Minor, Op. 6 No. 8: II. Allegro', ["Arcangelo Corelli"]
         self.assertEqual(self.match("Concerto Grosso No. 8, Op. 6", "Arcangelo Corelli", title, artists), "ok")
