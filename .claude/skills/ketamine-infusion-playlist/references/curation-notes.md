@@ -59,6 +59,10 @@ fit a ketamine playlist:
 - **"zoe keating available on YT music"** (`PLdxsbzDxfRdw`): Zoë Keating's catalog as it
   exists on YouTube Music. Her best-known album, *Into the Trees*, isn't there, and plain
   searches for its titles resolve to the wrong tracks; pick her tracks from this pool.
+- **"Sunday Baroque — most-aired instrumentals"** (`PLQYcg0zwOX_Q`): 146 mostly slow movements
+  from the pieces WSHU's Sunday Baroque aired most (at least 3 times) in 2016-2026. Picked by
+  title and performer, not by ear or audio analysis, so check each one's analysis and listen
+  before using it.
 
 Draw candidates from them first. Their tracks are mostly in the audio cache, so
 `analyze_tracks.py --playlist ID` profiles a whole pool instantly, and
