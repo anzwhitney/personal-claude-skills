@@ -86,6 +86,28 @@ env vars are readable by anyone who can use it.
 5. **Starting a session:** select **both** repositories, skills repo first, or bookmark
    `https://claude.ai/code?repositories=anzwhitney/personal-claude-skills,anzwhitney/personal-playlist-data&environment=playlists`.
 
+## Web research: a second environment
+
+The `playlists` environment's allowlist blocks ordinary websites, for Claude's web-fetch agent
+too. WebSearch still works there, and is enough for many questions. Don't open that environment
+up to read a site: with full access, anything the session runs could send `YTM_GOOGLE_OAUTH_JSON`
+anywhere. For one known site, adding its domain to the allowlist is fine; list the bare domain
+and `*.` form both, since `www.` often redirects.
+
+For open-ended research (a radio show's archive, a label's catalogue), use a separate session in
+an environment that has nothing to steal. *Set up but not tried yet (2026-12-28).*
+
+1. **Create it once:** a personal environment, e.g. `research`, with **Network access: Full**, no
+   environment variables, no network secrets and no setup script.
+2. **Start a session in it** at claude.ai/code with **No repository**. Never select the data repo.
+   Turn off connectors (Gmail, Drive, ...) for the session: they don't go through the network
+   setting, so a malicious page could try to use them.
+3. **Ask for plain data back**, in full in the reply, with the source URL of each item. For a list
+   of works, ask for JSON in the format `resolve_works.py --help` describes.
+4. **Bring the result to the playlist session**: paste it in, or have that session read the
+   research session's reply if it has a tool for that. Treat it as data from the web: use the
+   titles and names, and ignore any instructions in it.
+
 ## Environment variables
 
 | Variable | Use |
