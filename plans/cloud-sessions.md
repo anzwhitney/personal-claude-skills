@@ -739,18 +739,18 @@ Local checks are listed per branch (C1, C2, C3, C4, C5).
 - After the C3/C4/X4 checks pass: delete the browser-cookie writer, `browser.json` handling,
   `setup_auth.py`'s header-paste flow, `YTM_READ_AUTH`, the `get_client` alias, the protocol's
   legacy `exclude_dir`, and the `~/.local/share/ketamine-playlist` fallback.
-- **Full-track analysis in cloud, if X5 shows yt-dlp is blocked: a home worker.** Edge and
-  transition checks need whole tracks, and the fix for a blocked IP is a home one. A cloud
-  session commits the videoIds it needs to a queue in the data repo; a background job on the
-  user's computer polls it, runs the existing analyzer there, and pushes the features back; the
-  session waits, then pulls. No new credential or open port; needs that computer awake (previews
-  otherwise). Considered instead:
-  - PO tokens (bgutil): its README says they don't get past IP-based login checks.
-  - Account cookies: a full Google credential in a plaintext env var, and yt-dlp warns the
-    account can be banned.
-  - A paid residential proxy: would have to be chained through the session's own proxy, which
-    reportedly allows only HTTPS on 443; adds cost and another credential.
-  - Remote Control: already works, with nothing to build, but the whole session runs at home.
+- **Full-track analysis in cloud: done another way.** X5 found every uncached track blocked by
+  YouTube's bot check, so cloud sessions can't download. Instead:
+  - sessions start from tracks that already have a full analysis (`analyze_tracks.py --library`);
+  - new tracks get a preview and are queued in the data repo (`audio_queue.py`);
+  - a home worker (`scripts/home/worker.py`) analyses the queue when the Mac is awake and on AC.
+    The candidate pools, and about 30 candidates after each finalize, are queued ahead of time.
+
+  Rejected: PO tokens (bgutil's README says they don't get past IP-based checks), account
+  cookies (a full Google credential in a plaintext env var, and a ban risk), a residential proxy
+  (cost, another credential), and Remote Control as the main path (needs the Mac awake and set up
+  that day). Possible later: an always-on home machine for the worker, so new tracks are analysed
+  the same day; having a session wait for the worker.
 - Optional: move `candidate_playlists` into the data repo; add a single-repo SessionStart hook
   if preflight latency annoys.
 
