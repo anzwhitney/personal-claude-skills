@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -260,8 +261,6 @@ _SHIELD = "\x00"
 
 def parse_args_with_video_ids(parser, argv: list[str] | None = None):
     """parser.parse_args(argv), accepting "-"-leading videoIds as values."""
-    import sys
-
     argv = list(sys.argv[1:] if argv is None else argv)
     options = parser._option_string_actions
     shielded = []
@@ -736,6 +735,49 @@ def lookup_video(client, video_id: str) -> dict[str, Any] | None:
     return cand
 
 
+LOOKUP_WORKERS = 6
+
+
+def progress(label: str, total: int, every: int = 25):
+    """A tick() to call after each of `total` steps. It prints a running count
+    to stderr every `every` steps, and nothing for a short job."""
+    done = 0
+
+    def tick() -> None:
+        nonlocal done
+        done += 1
+        if total > every and (done % every == 0 or done == total):
+            print(f"{label}: {done}/{total}", file=sys.stderr, flush=True)
+
+    return tick
+
+
+def lookup_videos(client, video_ids) -> dict[str, dict[str, Any] | None]:
+    """lookup_video() for many videoIds, a few at a time, by videoId."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    ids = list(dict.fromkeys(video_ids))
+    tick = progress("looked up videoIds", len(ids))
+    out: dict[str, dict[str, Any] | None] = {}
+    with ThreadPoolExecutor(max_workers=LOOKUP_WORKERS) as pool:
+        for video_id, track in zip(ids, pool.map(lambda v: lookup_video(client, v), ids)):
+            out[video_id] = track
+            tick()
+    return out
+
+
+def pinned_ids(entries) -> list[str]:
+    """The videoIds pinned by plan track entries; invalid entries are skipped
+    (resolving them reports the problem)."""
+    ids = []
+    for entry in entries:
+        try:
+            ids.append(normalize_entry(entry)["videoId"])
+        except ValueError:
+            continue
+    return [i for i in ids if i]
+
+
 _TOPIC_SUFFIX = re.compile(r"\s+-\s+Topic$")
 
 
@@ -788,7 +830,8 @@ def resolve_candidates(client, query: str, limit: int = 5, album: str | None = N
     return ranked[:limit] if limit else ranked
 
 
-def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
+def resolve_entry(client, entry: str | dict[str, Any],
+                  lookups: Mapping[str, dict[str, Any] | None] | None = None) -> dict[str, Any] | None:
     """Resolve one plan entry to a track dict with a "match" verdict.
 
     match["status"]: "ok" | "close" | "mismatch" | "pinned" (an explicit
@@ -796,10 +839,17 @@ def resolve_entry(client, entry: str | dict[str, Any]) -> dict[str, Any] | None:
     match["query_status"] holds the query check's own status).
     match["notes"] can include an ambiguity warning when equally good
     versions of different lengths exist. None if nothing was found at all.
+
+    lookups: lookup_videos() results for the pinned ids, when resolving many
+    entries; an id that isn't in it is looked up here.
     """
     e = normalize_entry(entry)
     if e["videoId"]:
-        track = lookup_video(client, e["videoId"])
+        if lookups is not None and e["videoId"] in lookups:
+            track = lookups[e["videoId"]]
+            track = dict(track) if track else None  # an id can be in a plan twice
+        else:
+            track = lookup_video(client, e["videoId"])
         if track is None:
             return None
         track["query"] = e["query"]

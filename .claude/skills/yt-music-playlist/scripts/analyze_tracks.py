@@ -53,7 +53,6 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import audio_queue
@@ -80,8 +79,9 @@ from ytm import (
     get_reader,
     get_used_tracks,
     label_key,
-    lookup_video,
+    lookup_videos,
     parse_args_with_video_ids,
+    pinned_ids,
     resolve_entry,
     same_length,
 )
@@ -92,11 +92,13 @@ def resolve_items(client, entries: list) -> list[dict]:
     Mismatched resolutions are warned about but still analyzed, labelled
     with what was actually resolved."""
     items = []
+    # Bare ids aren't looked up here; pins in plan entry objects are.
+    lookups = lookup_videos(client, pinned_ids(e for e in entries if not isinstance(e, str)))
     for entry in entries:
         if isinstance(entry, str) and VIDEO_ID_RE.match(entry):
             items.append({"videoId": entry, "label": entry})
             continue
-        track = resolve_entry(client, entry)
+        track = resolve_entry(client, entry, lookups)
         if track is None:
             print(f"NOT FOUND: {entry_label(entry)!r}", file=sys.stderr)
             continue
@@ -149,13 +151,17 @@ def cmd_queue(client, items: list[dict], priority: str) -> int:
     if not audio_queue.enabled():
         print("can't queue: no private data repo found (or YTM_AUDIO_QUEUE=0)", file=sys.stderr)
         return 2
-    for item in items:
-        if item.get("mismatch"):  # already warned about; don't spend a download on the wrong track
-            continue
-        if cached_features(item["videoId"]) and not is_preview(cached_features(item["videoId"])):
-            continue
-        if item["label"] == item["videoId"] or not item.get("duration"):
-            track = lookup_video(client, item["videoId"])
+    # A mismatch was already warned about; don't spend a download on the wrong track.
+    wanted = [i for i in items if not i.get("mismatch")
+              and (not cached_features(i["videoId"]) or is_preview(cached_features(i["videoId"])))]
+
+    def unnamed(item: dict) -> bool:
+        return item["label"] == item["videoId"] or not item.get("duration")
+
+    lookups = lookup_videos(client, [i["videoId"] for i in wanted if unnamed(i)])
+    for item in wanted:
+        if unnamed(item):
+            track = lookups[item["videoId"]]
             if not track:
                 print(f"NOT FOUND: {item['videoId']}", file=sys.stderr)
                 continue
@@ -201,8 +207,7 @@ def name_unlabelled(client, features: dict[str, dict]) -> dict[str, dict]:
     if not unnamed:
         return features
     print(f"looking up the names of {len(unnamed)} track(s) ...", file=sys.stderr)
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        tracks = dict(zip(unnamed, pool.map(lambda v: lookup_video(client, v), unnamed)))
+    tracks = lookup_videos(client, unnamed)
     names = {v: f"{t['artist']} - {t['title']}" for v, t in tracks.items() if t}
     if names:
         set_labels(names)
