@@ -68,8 +68,8 @@ if [ -z "$compact_window" ]; then
 fi
 
 if [ -n "$used_tokens" ] && [ -n "$compact_window" ] && [ "$compact_window" != "0" ]; then
-  ac_pct=$(awk -v u="$used_tokens" -v w="$compact_window" 'BEGIN { printf "%.0f", (u / w) * 100 }')
-  usage="$usage ac:${ac_pct}%"
+  ctx_pct=$(awk -v u="$used_tokens" -v w="$compact_window" 'BEGIN { printf "%.0f", (u / w) * 100 }')
+  usage="$usage ctx:${ctx_pct}%"
 fi
 
 # --- Compose (dim colors for terminal readability) ----------------------
