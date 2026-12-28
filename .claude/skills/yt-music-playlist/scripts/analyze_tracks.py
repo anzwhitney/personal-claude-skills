@@ -28,18 +28,25 @@ Usage:
     python3 analyze_tracks.py --playlist PLxxxx
     python3 analyze_tracks.py --similar-to "Max Cooper - Repeat" "Candidate A - X" "Candidate B - Y"
     python3 analyze_tracks.py --json 9GAEx0WpkG8
+    python3 analyze_tracks.py --library --protocol protocol.json   # analysed, not used yet
     python3 analyze_tracks.py --mark-voice ok "Yosi Horikawa - Tono"   # after listening
 
 Positional arguments are "Artist - Title" queries, or bare 11-character
 videoIds (ids starting with "-" work too, anywhere a track is expected).
 With --plan, tracks are taken from the plan in order (phase headings
 included); --transitions then also reports each adjacent pair.
+
+--library lists the tracks that already have a full analysis and aren't used
+by a finalized playlist or banned (per the protocol's exclude lists), by
+rising arousal. They need no download, so every audio check works on them
+anywhere, cloud sessions included.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from audio import (
@@ -47,13 +54,29 @@ from audio import (
     VOICE_VERDICTS,
     audio_unavailable_reason,
     cached_features,
+    is_preview,
+    load_features_cache,
+    set_labels,
     set_voice_verdict,
     voice_verdict,
     style_similarity,
     summary_columns,
     transition,
 )
-from ytm import VIDEO_ID_RE, PlaylistUnreadable, entry_label, get_reader, parse_args_with_video_ids, resolve_entry
+from ytm import (
+    VIDEO_ID_RE,
+    PlaylistUnreadable,
+    UsedTracks,
+    entry_label,
+    format_mmss,
+    get_reader,
+    get_used_tracks,
+    label_key,
+    lookup_video,
+    parse_args_with_video_ids,
+    resolve_entry,
+    same_length,
+)
 
 
 def resolve_items(client, entries: list) -> list[dict]:
@@ -106,12 +129,96 @@ def playlist_items(client, playlist_id: str) -> list[dict]:
     return items
 
 
+def library_items(features: dict[str, dict], used: UsedTracks) -> list[dict]:
+    """Fully analysed tracks that are free to use, by rising arousal. Uploads
+    of one recording appear once; another version of a used or banned title
+    stays in, with a note."""
+    items: list[dict] = []
+    lengths: dict[str, list] = {}
+    for video_id, feats in features.items():
+        label = feats.get("label")
+        if not label or is_preview(feats) or cached_features(video_id) is None:
+            continue
+        artist, _, title = label.partition(" - ")
+        hit = used.match(video_id, artist, title, feats.get("duration"))
+        if hit and hit[0] == "same":
+            continue
+        seen = lengths.setdefault(label_key(label), [])
+        if any(same_length(d, feats.get("duration")) for d in seen):
+            continue
+        seen.append(feats.get("duration"))
+        item = {"videoId": video_id, "label": label, "features": feats, "error": None}
+        if hit:
+            item["note"] = f"another version of {hit[1]['label']!r} ({hit[1]['source']})"
+        items.append(item)
+    return sorted(items, key=lambda i: i["features"]["arousal"])
+
+
+def name_unlabelled(client, features: dict[str, dict]) -> dict[str, dict]:
+    """The features cache with names looked up for tracks analysed by bare
+    videoId, whose cached label is missing or just the id. Without a name a
+    track can't be matched against used recordings. Saves the names it finds
+    to the cache, so this is slow only once."""
+    unnamed = [v for v, f in features.items() if f.get("label") in (None, v) and not is_preview(f)]
+    if not unnamed:
+        return features
+    print(f"looking up the names of {len(unnamed)} track(s) ...", file=sys.stderr)
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tracks = dict(zip(unnamed, pool.map(lambda v: lookup_video(client, v), unnamed)))
+    names = {v: f"{t['artist']} - {t['title']}" for v, t in tracks.items() if t}
+    if names:
+        set_labels(names)
+    return {v: {**f, "label": names.get(v) or f.get("label") or v} for v, f in features.items()}
+
+
+def segment_counts(items: list[dict], segments: list[dict]) -> list[str]:
+    """How many library tracks fall in each segment's usual arousal range."""
+    lines = []
+    for seg in segments:
+        if seg.get("arousal_range"):
+            lo, hi = seg["arousal_range"]
+            n = sum(lo <= i["features"]["arousal"] <= hi for i in items)
+            lines.append(f"  {seg['name']}: {n} within its usual arousal range ({lo}-{hi})")
+    return lines
+
+
+def cmd_library(client, protocol_path: str | None, as_json: bool) -> int:
+    from build_playlist import load_protocol, resolve_exclude_dir
+
+    protocol = load_protocol(protocol_path)
+    exclude_dir, source = resolve_exclude_dir(None, protocol, protocol_path)
+    if exclude_dir:
+        print(f"exclude lists: {exclude_dir} ({source})", file=sys.stderr)
+    else:
+        print("no exclude lists (no --protocol, or it has none): used tracks aren't left out", file=sys.stderr)
+    used = get_used_tracks(client, exclude_dir) if exclude_dir else UsedTracks()
+    items = library_items(name_unlabelled(client, load_features_cache()), used)
+    if as_json:
+        print(json.dumps({"tracks": [{**i, "voice_verdict": item_verdict(i)} for i in items]},
+                         indent=2, ensure_ascii=False))
+        return 0
+    for item in items:
+        verdict = item_verdict(item)
+        print(f"{summary_columns(item['features'])}  {item['label']}  "
+              f"[{format_mmss(item['features'].get('duration') or 0)}]  {item['videoId']}"
+              + (f"  [you: voice {verdict}]" if verdict else "")
+              + (f"  ({item['note']})" if item.get("note") else ""))
+    print(f"\n{len(items)} fully analysed track(s) free to use.")
+    counts = segment_counts(items, protocol["segments"])
+    if counts:
+        print("By segment (rough: the ranges overlap, so a track can count for several):")
+        print("\n".join(counts))
+    return 0
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tracks", nargs="*", metavar="TRACK", help='"Artist - Title" query or videoId')
     parser.add_argument("--plan", metavar="PLAN_JSON", help="analyze every track in a plan, in order")
     parser.add_argument("--playlist", metavar="PLAYLIST_ID", help="analyze every track in a live playlist")
     parser.add_argument("--similar-to", metavar="TRACK", help="rank the other tracks by sonic similarity to this one")
+    parser.add_argument("--library", action="store_true", help="list fully analysed tracks that are free to use (see above), then exit")
+    parser.add_argument("--protocol", metavar="PROTOCOL_JSON", help="with --library: the protocol whose exclude lists and segments apply")
     parser.add_argument("--transitions", action="store_true", help="also report each adjacent pair (loudness rise, arousal change, tempo, key)")
     parser.add_argument("--json", action="store_true", help="print full feature dicts as JSON instead of the table")
     parser.add_argument("--refresh", action="store_true", help="re-analyze even if cached")
@@ -120,14 +227,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                              "(voice that needs restricting), 'ok' (no voice, or only unobtrusive "
                              "background), or 'clear' to forget it. Verdicts override the detector.")
     args = parse_args_with_video_ids(parser, argv)
-    if not (args.tracks or args.plan or args.playlist):
-        parser.error("give track queries/videoIds, --plan, or --playlist")
+    if args.library and (args.tracks or args.plan or args.playlist):
+        parser.error("--library lists every free track; don't give it tracks")
+    if not (args.library or args.tracks or args.plan or args.playlist):
+        parser.error("give track queries/videoIds, --plan, --playlist, or --library")
     return args
 
 
 def main() -> int:
     args = parse_args()
     client = get_reader()
+    if args.library:
+        return cmd_library(client, args.protocol, args.json)
     items = resolve_items(client, args.tracks)
     if args.plan:
         items += plan_items(client, args.plan)
