@@ -30,6 +30,9 @@ _CATALOGUE_ALIASES = {"kv": "k", "kk": "k"}
 _CATALOGUE_RE = re.compile(
     rf"\b(?:(?i:({_LONG}))\.?\s*|(?<!\bin )([KDZLSGHPBFMRT])(?:\.\s*|\s+))"
     r"((?:[IVXivx]+[a-z]?\s*:\s*)?\d+(?::[A-Za-z]*\d+)?[a-z]?)\b")
+# The rest of a range, as in "HWV 348-350". "K. 3-4. Allegro" isn't one.
+_RANGE_RE = re.compile(r"[-–](\d+)\b(?!\.)")
+_LONGEST_RANGE = 50
 _OPUS_RE = re.compile(r"\bop(?:us|\.)?\s*(?:posth\.?\s*)?(\d+)(?:\s*[/,]?\s*(?:n(?:o|r|um)\.?\s*|#\s*|(?<=/)\s*)(\d+))?", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"(?:\b(?:no|nr|num)\b\.?|#)\s*(\d+)", re.IGNORECASE)
 _KEY_RE = re.compile(
@@ -42,16 +45,22 @@ _STOPWORDS = frozenset("""a an the and or in of for from to with by on no nr op 
 
 def work_ids(title: str) -> dict[str, Any]:
     """The identifiers a title states: {"catalogue": {name: {numbers}},
-    "opus", "opus_number", "title_number", "key"}, each empty or None when
-    absent. "Concerto No. 3, Op. 8 No. 2" has title_number 3, opus_number 2."""
+    "range", "opus", "opus_number", "title_number", "key"}, each empty or None
+    when absent. "Concerto No. 3, Op. 8 No. 2" has title_number 3, opus_number 2.
+    For "HWV 348-350", catalogue has just 348, and range has all three."""
     catalogue: dict[str, set[str]] = {}
+    ranges: dict[str, set[str]] = {}
     for m in _CATALOGUE_RE.finditer(title):
         name = (m.group(1) or m.group(2)).lower()
         name = _CATALOGUE_ALIASES.get(name, name)
-        catalogue.setdefault(name, set()).add(re.sub(r"\s", "", m.group(3)).lower())
+        number = re.sub(r"\s", "", m.group(3)).lower()
+        catalogue.setdefault(name, set()).add(number)
+        last = _RANGE_RE.match(title, m.end())
+        if last and number.isdigit() and int(number) < int(last.group(1)) <= int(number) + _LONGEST_RANGE:
+            ranges.setdefault(name, set()).update(str(n) for n in range(int(number), int(last.group(1)) + 1))
     opus = _OPUS_RE.search(title)
     number = _NUMBER_RE.search(_OPUS_RE.sub(" ", title))
-    return {"catalogue": catalogue, "opus": int(opus.group(1)) if opus else None,
+    return {"catalogue": catalogue, "range": ranges, "opus": int(opus.group(1)) if opus else None,
             "opus_number": int(opus.group(2)) if opus and opus.group(2) else None,
             "title_number": int(number.group(1)) if number else None, "key": _key(title)}
 
@@ -77,8 +86,10 @@ def _key(title: str) -> tuple[str, str | None] | None:
 
 
 def _same_catalogue(work: dict[str, Any], track: dict[str, Any]) -> dict[str, set[str]]:
-    """The catalogue numbers both state, by catalogue."""
-    both = {n: work["catalogue"][n] & track["catalogue"][n] for n in work["catalogue"].keys() & track["catalogue"].keys()}
+    """The catalogue numbers both state, by catalogue. A listed range means all
+    of its pieces; a track titled with one is still only one of them."""
+    both = {n: (work["catalogue"][n] | work["range"].get(n, set())) & track["catalogue"][n]
+            for n in work["catalogue"].keys() & track["catalogue"].keys()}
     return {name: numbers for name, numbers in both.items() if numbers}
 
 

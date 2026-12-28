@@ -23,6 +23,11 @@ class WorkIdsTest(unittest.TestCase):
         }.items():
             self.assertEqual(work_ids(title)["catalogue"], want, title)
 
+    def test_catalogue_range(self):
+        for title, want in {"Water Music, HWV 348-350": {"hwv": {"348", "349", "350"}}, "Suite, HWV 349-1": {},
+                            "Sonata, K. 3-4. Allegro": {}}.items():
+            self.assertEqual(work_ids(title)["range"], want, title)
+
     def test_opus_and_numbers(self):
         def got(title):
             ids = work_ids(title)
@@ -50,6 +55,13 @@ class MatchWorkTest(unittest.TestCase):
         for work in ("Concerto in G minor, RV 316", "Violin Concerto in G minor, Op. 8 No. 3",
                      "Violin Concerto in G minor, Op. 4", "Violin Concerto in E"):
             self.assertEqual(self.match(work, "Antonio Vivaldi", SUMMER, VIVALDI), "no", work)
+
+    def test_range_of_works(self):
+        for n, want in ((348, "ok"), (350, "ok"), (351, "no")):
+            self.assertEqual(self.match("Water Music, HWV 348-350", "Handel", f"Water Music, HWV {n}: I. Allegro",
+                                        ["Handel"]), want, n)
+        self.assertEqual(self.match("Brandenburg Concerto in F, BWV 1047", "J.S. Bach", "Brandenburg Concertos, "
+                                    "BWV 1046-1051: Concerto No. 1 in F Major: I. Allegro", ["J.S. Bach"]), "no")
 
     def test_numbered_part_of_a_catalogue_number(self):
         def bach(work):
