@@ -302,7 +302,12 @@ class WritesTest(Base):
         self.assertNotIn("more than one day's quota", out)
         with mock.patch.object(build_playlist, "DAILY_QUOTA_UNITS", 100):
             _, out = self.run_cmd(build_playlist.cmd_plan, *args)
-        self.assertIn("takes about 2 days", out)
+            self.assertIn("takes about 2 days", out)
+            self.assertIn("YTM_WRITER=browser", out)
+            with mock.patch.dict(os.environ, {"YTM_WRITER": "browser"}):
+                _, out = self.run_cmd(build_playlist.cmd_plan, *args)
+        self.assertIn("would use no Data API units", out)
+        self.assertNotIn("more than one day's quota", out)
 
     def test_playlist_built_over_several_days(self):
         """Each run stops at the quota; the next sync adds what's missing."""

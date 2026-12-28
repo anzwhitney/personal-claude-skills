@@ -80,7 +80,8 @@ the default; see setup_auth.py --google) at 50 quota units per track added,
 removed or moved, out of 10,000 a day; a live run prints what it used, and
 a --sync dry-run lists its edits and their cost. Writes estimated over
 YTM_QUOTA_WARN_UNITS (default 5000) print a warning first.
-YTM_WRITER=browser writes with browser cookies instead (temporary fallback).
+YTM_WRITER=browser writes with browser cookies instead, which uses no quota:
+a fallback for playlists too big for one day's quota, on a home machine only.
 
 A successful --plan create does NOT mean the playlist is done -- listen to it
 first. If using --exclude-dir, the playlist is deliberately left out of the
@@ -255,18 +256,25 @@ def cmd_list_playlists(writer_factory=None) -> int:
 DEFAULT_QUOTA_WARN_UNITS = 5000
 
 
+def _browser_writer() -> bool:
+    return (os.environ.get("YTM_WRITER") or "").lower() == "browser"
+
+
 def _create_units(tracks: int) -> int:
     return UNIT_COSTS["insert"] * (1 + tracks) + UNIT_COSTS["list"]
 
 
 def _multi_day_note(units: int) -> str | None:
-    """How to do a write too big for one day's quota, or None if it fits."""
-    if units <= DAILY_QUOTA_UNITS:
+    """How to do a write too big for one day's quota, or None if it fits or
+    the browser writer, which uses none, is selected."""
+    if units <= DAILY_QUOTA_UNITS or _browser_writer():
         return None
     days = math.ceil(units / DAILY_QUOTA_UNITS)
     return (f"That's more than one day's quota, so it takes about {days} days. The first live run stops when the "
             "quota runs out, keeping the tracks added so far. After each midnight Pacific, run --sync PLAYLIST_ID "
-            "with the same plan to add the rest (never a second create, and not --full-replace).")
+            "with the same plan to add the rest (never a second create, and not --full-replace).\n"
+            "Or do it in one go, on your own computer only: put YTM_WRITER=browser before the command. It writes "
+            "with browser cookies and uses no quota (ytmusicapi-guide.md, \"Browser-cookie writes\").")
 
 
 def _warn_if_costly(writer, units: int) -> None:
@@ -890,7 +898,8 @@ def cmd_plan(client, plan_path: str, protocol: dict, exclude_dir: str | None, dr
 
     if dry_run:
         units = _create_units(sum(len(phase["tracks"]) for phase in resolved_phases))
-        print(f"\nA live create would use ~{quota_note(units)} Data API units.")
+        print("\nA live create would use no Data API units (YTM_WRITER=browser)." if _browser_writer() else
+              f"\nA live create would use ~{quota_note(units)} Data API units.")
         if note := _multi_day_note(units):
             print(note)
         print("\nDry run only -- nothing was created.")
@@ -1020,9 +1029,9 @@ SYNC_LISTS = 2
 def _print_sync_ops(current_items: list[dict], target: list[str], names: dict[str, str],
                     full_replace: bool) -> None:
     """What a live sync would do, and its Data API cost."""
-    if not full_replace and (os.environ.get("YTM_WRITER") or "").lower() == "browser":
+    if not full_replace and _browser_writer():
         print("\n(YTM_WRITER=browser: a live sync removes and re-adds every track; what follows is "
-              "what the Data API writer would do.)")
+              "what the Data API writer would do. The browser writer uses no Data API units.)")
     if full_replace:
         units = UNIT_COSTS["delete"] * len(current_items) + UNIT_COSTS["insert"] * len(target) + SYNC_LISTS * UNIT_COSTS["list"]
         print(f"\nA live --full-replace sync would remove {len(current_items)} and add {len(target)} "

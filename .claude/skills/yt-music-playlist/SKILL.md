@@ -135,7 +135,8 @@ invokes this skill's `build_playlist.py` with it.
    the plan file, so later dry-runs and syncs use exactly these tracks. It prints the Data API
    quota it used (~800 of the 10,000 daily units for 15 tracks). One day's quota adds at most
    about 195 tracks; a longer playlist is built over multiple days (`references/ytmusicapi-guide.md`,
-   "Quota"), so tell the user before curating it. Report the playlist URL and
+   "Quota"), or in one go with browser cookies from the user's own computer, so ask the user which
+   before curating it. Report the playlist URL and
    final timeline back to the user.
 
 6. **Review.** The user listens. If they want to inspect the live playlist's current contents

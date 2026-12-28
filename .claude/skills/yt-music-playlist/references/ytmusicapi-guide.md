@@ -48,7 +48,7 @@ No-reuse tracking is opt-in and per-consumer when used; see `exclude-lists.md`.
 | `YTM_PY` | `~/.local/share/yt-music-playlist/venv/bin/python3` | The python consuming skills run scripts with. |
 | `YTM_READ_AUTH` | unset | `browser` makes reads use the browser auth file too. A temporary debugging hatch; normally unneeded. |
 | `YTM_GOOGLE_OAUTH_JSON` | unset | Data API credentials as JSON (cloud); else `$YTM_STATE_DIR/google-oauth.json`. |
-| `YTM_WRITER` | `dataapi` | Playlist write backend: `dataapi`, or `browser` (browser cookies; temporary local fallback). |
+| `YTM_WRITER` | `dataapi` | Playlist write backend: `dataapi`, or `browser` (browser cookies, no quota; local fallback for bulk writes). |
 | `YTM_QUOTA_WARN_UNITS` | `5000` | Warn before a write estimated to cost more Data API units than this. |
 
 ## Reads need no login
@@ -159,7 +159,9 @@ here. Each write is a separate 50-unit call (no batch insert); list calls cost 1
 A typical session (create, two syncs, finalize) is ~1,700–2,000 units.
 
 **Playlists of more than about 195 tracks** take multiple days, at 50 units per track. Tell the
-user before curating one. A dry-run prints the cost and says so too. To build one:
+user before curating one, and ask whether they'd rather build it in one go with browser cookies
+("Browser-cookie writes" below; on their own computer only). A dry-run prints the cost and says so
+too. To build one over multiple days:
 
 1. Dry-run until there are no blocking issues, so the plan has every track pinned.
 2. Create it, ideally right after midnight Pacific with nothing else written that day. It stops
@@ -172,11 +174,27 @@ user before curating one. A dry-run prints the cost and says so too. To build on
 The quota is shared by everything written that day, so other playlists' creates and syncs wait
 too. To leave some for them, cut the plan short that day and add the rest later.
 
-## Auth for writes, legacy (browser-headers method)
+## Browser-cookie writes
 
-Temporary local fallback for `YTM_WRITER=browser`; it will be removed once the Data API path
-has been checked live. Never put `browser.json` in a cloud environment: it's a session cookie
-for the whole Google account.
+**On the user's own computer only.** Never put `browser.json` in a cloud environment: it's a session
+cookie for the whole Google account.
+
+`YTM_WRITER=browser` writes the way the YouTube Music website does, not through the Data API, so it
+uses none of the daily quota. Keep the Data API for everyday writes, and use this for a playlist too
+big for one day's quota:
+
+```bash
+YTM_WRITER=browser python3 build_playlist.py --plan plan.json
+```
+
+- All tracks are added in one request. That's only been used for session-length playlists, and
+  YouTube may have limits of its own, so check a big one with `--show`: this writer doesn't verify
+  the result itself.
+- `--sync` removes every track and adds them all again, instead of changing only what differs. If
+  it stops halfway, run it again.
+- To finish a playlist that ran out of quota partway, `--sync` it once with `YTM_WRITER=browser`.
+
+### Setting up the cookies
 
 `ytmusicapi.setup(filepath=...)` (wrapped by `scripts/setup_auth.py`) prompts the user to
 paste request headers copied from music.youtube.com in the browser and writes them to a JSON

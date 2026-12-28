@@ -173,8 +173,8 @@ get_client = get_reader
 
 class BrowserWriter:
     """Playlist writes through ytmusicapi with browser-cookie auth
-    (YTM_WRITER=browser): a temporary local fallback until the Data API path
-    has been checked live. Same interface as youtube_api.DataApiWriter, with
+    (YTM_WRITER=browser): a local fallback for bulk writes, since it doesn't
+    use the Data API's daily quota. Same interface as youtube_api.DataApiWriter, with
     setVideoId as the item id. It keeps the old write pattern: batch adds,
     and full-replace syncs (its reads lag its writes by seconds, so
     verify-and-repair can't work)."""
@@ -233,8 +233,8 @@ def get_writer():
     playlists. YTM_WRITER picks the backend:
       dataapi (default)  YouTube Data API v3 with an OAuth refresh token
                          (youtube_api.py; setup_auth.py --google)
-      browser            ytmusicapi with browser cookies (browser.json), a
-                         temporary local fallback
+      browser            ytmusicapi with browser cookies (browser.json): a
+                         local fallback for writes too big for the quota
     Raises a clear error if that backend has no credentials."""
     backend = (os.environ.get("YTM_WRITER") or "dataapi").lower()
     if backend == "browser":
