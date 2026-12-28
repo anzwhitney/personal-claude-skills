@@ -7,6 +7,7 @@ from unittest import mock
 
 import analyze_tracks
 import audio
+import ytm
 from ytm import UsedTracks
 
 
@@ -45,7 +46,7 @@ class LibraryTest(unittest.TestCase):
 
     def test_unlabelled_tracks_get_names(self):
         track = {"artist": "A", "title": "Found"}
-        with mock.patch.object(analyze_tracks, "lookup_video", side_effect=lambda c, v: track if v == "x" else None) as lookup, \
+        with mock.patch.object(ytm, "lookup_video", side_effect=lambda c, v: track if v == "x" else None) as lookup, \
              mock.patch.object(analyze_tracks, "set_labels") as save, contextlib.redirect_stderr(io.StringIO()):
             named = analyze_tracks.name_unlabelled(None, {"x": feats("x"), "y": feats(None), "z": feats("A - Z")})
         self.assertEqual([f["label"] for f in named.values()], ["A - Found", "y", "A - Z"])

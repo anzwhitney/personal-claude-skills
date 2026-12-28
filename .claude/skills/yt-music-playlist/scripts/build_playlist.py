@@ -112,10 +112,13 @@ from ytm import (
     is_likely_vocal_title,
     load_exclude_list,
     load_exclude_tracks,
+    lookup_videos,
     VIDEO_ID_RE,
     entry_label,
     normalize_entry,
     parse_args_with_video_ids,
+    pinned_ids,
+    progress,
     remove_from_exclude_list,
     resolve_entry,
 )
@@ -386,12 +389,14 @@ def _apply_vocal_checks(
         return
     last_track = all_tracks[-1][1]
 
+    checked = progress("checked lyrics", len(all_tracks) if check_lyrics else 0)
     for phase, track in all_tracks:
         label = f"{track['artist']} - {track['title']!r} at {format_mmss(track['start_seconds'])}"
         override = track.get("query") in vocal_ok_queries or track["videoId"] in vocal_ok_queries
         allowed_vocal_slot = _in_vocal_exception_slot(track, last_track, vocal_policy)
 
         has_lyrics = check_vocals(client, track["videoId"]) if check_lyrics and track["videoId"] else None
+        checked()
 
         if has_lyrics is True:
             if override:
@@ -683,6 +688,10 @@ def build_timeline(
     cumulative = 0
 
     plan_phases = plan.get("phases") or plan.get("segments") or []
+    entries = [e for p in plan_phases for e in p.get("tracks", [])]
+    lookups = lookup_videos(client, pinned_ids(entries))
+    # Searches stay one at a time: they share the catalog cache file.
+    searched = progress("searched for unpinned tracks", len(entries) - len(pinned_ids(entries)))
     for phase_index, phase_plan in enumerate(plan_phases):
         name = phase_plan["name"]
         seg_cfg = segment_configs.get(name)
@@ -701,7 +710,9 @@ def build_timeline(
             except ValueError as exc:
                 issues.append(f"[{name}] INVALID ENTRY: {exc}")
                 continue
-            track = resolve_entry(client, entry)
+            track = resolve_entry(client, entry, lookups)
+            if not entry["videoId"]:
+                searched()
             if track is None:
                 pinned = f" (pinned videoId {entry['videoId']})" if entry["videoId"] else ""
                 hint = (f'; if this is a query, write it as {{"query": {json.dumps(raw_entry)}}}'
@@ -1083,6 +1094,8 @@ def cmd_finalize(client, exclude_dir: str, playlist_id: str) -> int:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # show output as it comes, even when redirected to a file
+        sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--list-playlists", action="store_true", help="list library playlists as JSON, then exit")
     parser.add_argument("--add-exclude", nargs="+", metavar="PLAYLIST_ID", help="finalize playlist id(s) by adding them to the exclude-list, then exit")

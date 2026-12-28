@@ -251,8 +251,10 @@ class DataApiWriter:
     def add_all(self, playlist_id: str, video_ids: list[str]) -> None:
         """Append tracks in order: one insert each, sequentially (concurrent
         inserts are reported to land out of order)."""
+        added = ytm.progress("added tracks", len(video_ids))
         for video_id in video_ids:
             self.insert(playlist_id, video_id)
+            added()
 
     def delete_all(self, playlist_id: str, items: list[dict[str, Any]]) -> None:
         for item in items:
