@@ -89,17 +89,24 @@ feature cache, but can't analyze new ones.
 
 1b. **Check for unavailable tracks.** Run
    `$PY $ENGINE --protocol $KTM/protocol.json --check-availability`.
-   - For the candidate pools (`protocol.json`'s `candidate_playlists`), remove unavailable
+   - For the candidate pools (`--list-pools`), remove unavailable
      tracks right away with `--prune-unavailable`. The user has asked for this standing
      cleanup, so it needs no confirmation.
    - For any finished session playlist it reports, tell the user which tracks need replacing
      and offer replacements, to be applied via `--sync` only with their approval.
 
+1c. **Add a candidate pool** (only when the user has a new playlist to draw tracks from). Run
+   `$PY $ENGINE --protocol $KTM/protocol.json --add-pool ID --note "<what's in it, how to use it>"`,
+   then queue its tracks for full analysis at home with
+   `$PY $YTM/scripts/analyze_tracks.py --queue --pools --protocol $KTM/protocol.json`, and
+   `$DATAREPO save "Add pool <name>"`. Every session sees it from then on, with no change to this
+   repo. Adding it again updates its name and note; `--remove-pool ID` forgets it.
+
 2. **Seed the playlist exclude-list (first run only).** If
    `--list-exclude-tracks` shows the exclude lists' directory has no `exclude-playlists.json` yet, run
    `$PY $ENGINE --list-playlists`, show the user their library playlists, and ask which ones (if
    any) are prior ketamine-session playlists whose tracks should never be reused. Never add the
-   candidate pools (see `protocol.json`'s `candidate_playlists`): they're collections of tracks
+   candidate pools (`--list-pools`): they're collections of tracks
    to use, not sessions. Add the chosen
    ones with `$PY $ENGINE --protocol $KTM/protocol.json --add-exclude ID [ID ...]`. Skip this
    step on later runs — the exclude-list persists. (`--remove-exclude ID [...]` undoes a

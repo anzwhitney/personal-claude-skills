@@ -247,10 +247,10 @@ A playlist track can become unplayable when it's removed, region-blocked or take
 `UNAVAILABLE`.
 
 - `--check-availability [IDS]` reports unavailable tracks. With no ids and a `--protocol`, it
-  checks the protocol's `candidate_playlists` (see `protocol-config.md`; labelled as prune
+  checks the candidate pools (`--list-pools`; see `protocol-config.md`; labelled as prune
   targets) plus the exclude-list's finished playlists (labelled "needs replacement").
 - `--prune-unavailable [IDS]` removes them, and honors `--dry-run`. With no ids it prunes only
-  the protocol's `candidate_playlists`, never finished playlists.
+  the candidate pools, never finished playlists.
 - **Removals take several seconds to appear.** A `get_playlist()` straight after
   `remove_playlist_items()` can still list the removed track (confirmed live).
 

@@ -62,8 +62,8 @@ to the track's **30-second Deezer preview**:
 **The home queue:** a track that could only be previewed, or not analysed at all, is also
 recorded in the data repo's `audio-queue/` (`scripts/audio_queue.py`), so a machine at home can
 do the full analysis. `datarepo.sh save` sends it. To get tracks analysed ahead of time:
-`analyze_tracks.py --queue TRACK...`, or `--queue --pools --protocol P` for the protocol's
-candidate pools. Tracks already analysed or queued are skipped. `YTM_AUDIO_QUEUE=0` turns
+`analyze_tracks.py --queue TRACK...`, or `--queue --pools --protocol P` for the
+candidate pools (`--list-pools`). Tracks already analysed or queued are skipped. `YTM_AUDIO_QUEUE=0` turns
 automatic queueing off; without a data repo nothing is queued.
 
 **The home worker** (`scripts/home/worker.py`) works through that queue, and through any track
