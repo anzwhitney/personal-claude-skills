@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import analyze_tracks
 import build_playlist
 import ytm
 
@@ -116,6 +117,65 @@ class ExcludeDirWithDataRootTest(WithDataRoot):
         self.assertEqual(ytm.plans_dir("ketamine-infusion-playlist"), self.root / "ketamine-infusion-playlist" / "plans")
 
 
+class CandidatePoolsTest(WithDataRoot):
+    """Pools live in the data repo beside the exclude lists, so a new one works
+    everywhere without a change to the skills repo."""
+
+    A, B = "PLaaaaaaaaaaaa", "PLbbbbbbbbbbbb"
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.root / "my-skill"
+        self.protocol = Path(self.tmp.name) / "protocol.json"
+        self.protocol.write_text(json.dumps({"data_subdir": "my-skill"}))
+
+    def run_main(self, *argv):
+        reader = mock.Mock()
+        reader.get_playlist.side_effect = lambda pid, limit=None: {"title": f"title of {pid}", "tracks": [
+            {"videoId": f"{pid[-10:]}1", "title": "T", "artists": [{"name": "X"}], "isAvailable": False}]}
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["b", "--protocol", str(self.protocol), *argv]), \
+             mock.patch.object(build_playlist, "get_reader", return_value=reader), \
+             contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return build_playlist.main(), out.getvalue()
+
+    def saved(self):
+        return ytm.load_candidate_pools(self.folder)
+
+    def test_add_list_update_remove(self):
+        rc, _ = self.run_main("--add-pool", f"https://music.youtube.com/playlist?list={self.A}", "--note", "calm")
+        self.assertEqual((rc, self.saved()), (0, [{"id": self.A, "name": f"title of {self.A}", "note": "calm"}]))
+        self.run_main("--add-pool", self.A, self.B)  # no --note: the old one stays
+        self.assertEqual([(p["id"], p.get("note")) for p in self.saved()], [(self.A, "calm"), (self.B, None)])
+        self.assertIn("calm", self.run_main("--list-pools")[1])
+        self.assertEqual(self.run_main("--remove-pool", self.A)[0], 0)
+        self.assertEqual([p["id"] for p in self.saved()], [self.B])
+        self.assertEqual(self.run_main("--remove-pool", self.A)[0], 2)
+
+    def test_added_pools_are_used_by_default(self):
+        self.run_main("--add-pool", self.A)
+        self.assertIn(f"({self.A}) [candidate pool", self.run_main("--check-availability")[1])
+        self.assertIn(f"would remove from 'title of {self.A}'", self.run_main("--prune-unavailable", "--dry-run")[1])
+        reader = mock.Mock()
+        reader.get_playlist.return_value = {"tracks": [{"videoId": "x", "title": "T", "artists": [{"name": "X"}]}]}
+        items = analyze_tracks.pool_items(reader, str(self.protocol))
+        self.assertEqual([i["label"] for i in items], ["X - T"])
+
+    def test_a_playlist_is_a_pool_or_excluded_never_both(self):
+        self.run_main("--add-pool", self.A)
+        self.assertEqual(self.run_main("--add-exclude", self.A, self.B)[0], 2)
+        self.assertEqual(ytm.load_exclude_list(self.folder), [])
+        self.run_main("--add-exclude", self.B)
+        self.assertEqual(self.run_main("--add-pool", self.B)[0], 2)
+        self.assertEqual([p["id"] for p in self.saved()], [self.A])
+
+    def test_protocol_pools_still_count(self):
+        protocol = {"candidate_playlists": [{"id": self.A, "name": "old"}, {"id": self.B, "name": "b"}]}
+        ytm.save_candidate_pools(self.folder, [{"id": self.A, "name": "new"}])
+        self.assertEqual([p["name"] for p in build_playlist.candidate_pools(protocol, str(self.folder))], ["new", "b"])
+        self.assertEqual(len(build_playlist.candidate_pools(protocol, None)), 2)
+
+
 class ExcludeDirLegacyTest(WithDataRoot):
     root_present = False
 
@@ -160,6 +220,10 @@ class CloudRefusalTest(WithDataRoot):
 
     def test_finalize_refused(self):
         rc, _ = self.run_main("--protocol", str(PROTOCOL_PATH), "--finalize", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
+        self.assertEqual(rc, 2)
+
+    def test_add_pool_refused(self):
+        rc, _ = self.run_main("--protocol", str(PROTOCOL_PATH), "--add-pool", "PL9yl9AZo1F721DgtKrS0ipAJ5uqHqsS6A")
         self.assertEqual(rc, 2)
 
     def test_dry_run_warns_and_goes_on(self):

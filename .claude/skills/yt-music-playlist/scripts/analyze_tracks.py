@@ -44,8 +44,8 @@ anywhere, cloud sessions included.
 --queue asks for a full analysis at home instead of analyzing here: it
 records the tracks in the private data repo, where the home worker finds
 them (see audio_queue.py). Tracks a session could only preview are queued
-by themselves. --pools adds every track in the protocol's
-candidate_playlists, so "--queue --pools --protocol P" gets them analysed
+by themselves. --pools adds every track in the protocol's candidate
+pools (build_playlist.py --list-pools), so "--queue --pools --protocol P" gets them analysed
 ahead of time.
 """
 from __future__ import annotations
@@ -141,9 +141,11 @@ def playlist_items(client, playlist_id: str) -> list[dict]:
 
 
 def pool_items(client, protocol_path: str) -> list[dict]:
-    from build_playlist import load_protocol
+    from build_playlist import candidate_pools, load_protocol, resolve_exclude_dir
 
-    return [item for pool in load_protocol(protocol_path)["candidate_playlists"]
+    protocol = load_protocol(protocol_path)
+    exclude_dir, _ = resolve_exclude_dir(None, protocol, protocol_path)
+    return [item for pool in candidate_pools(protocol, exclude_dir)
             for item in playlist_items(client, pool["id"])]
 
 
@@ -262,7 +264,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--similar-to", metavar="TRACK", help="rank the other tracks by sonic similarity to this one")
     parser.add_argument("--library", action="store_true", help="list fully analysed tracks that are free to use (see above), then exit")
     parser.add_argument("--protocol", metavar="PROTOCOL_JSON", help="with --library or --pools: the protocol whose lists apply")
-    parser.add_argument("--pools", action="store_true", help="also take every track in the protocol's candidate_playlists")
+    parser.add_argument("--pools", action="store_true", help="also take every track in the protocol's candidate pools (build_playlist.py --list-pools)")
     parser.add_argument("--queue", action="store_true", help="queue the tracks for a full analysis at home (see above), then exit")
     parser.add_argument("--priority", choices=audio_queue.PRIORITIES, default="ahead",
                         help="with --queue: 'session' tracks are analysed before 'ahead' ones (default: ahead)")

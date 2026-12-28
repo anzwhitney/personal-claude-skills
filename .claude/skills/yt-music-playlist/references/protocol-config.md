@@ -59,9 +59,13 @@ phase names, no timing/diversity checks, vocal detection off).
   repo (`data-repo.md`), so every machine and cloud session shares them. When the data repo is
   found it beats `exclude_dir`, which then only serves machines without it (legacy mode);
   `--exclude-dir` still overrides both.
-- **`candidate_playlists`**: the user's pools of tracks to draw candidates from. These are
-  collections, *not* finished playlists, so they must never be in the exclude-list. They're
-  the default targets of `--prune-unavailable`.
+- **`candidate_playlists`**: fixed candidate pools, playlists to draw tracks from. Usually leave
+  this out and add pools with `--add-pool ID [--note TEXT]` instead: that saves them beside the
+  exclude lists (`candidate-playlists.json`; in the data repo with `data_subdir`), so a new pool
+  needs no change to the protocol, and a public protocol doesn't list the user's playlists. Both
+  kinds are used together: `--list-pools` shows them, and they're the default targets of
+  `--check-availability`, `--prune-unavailable` and `analyze_tracks.py --queue --pools`. Pools are
+  collections, *not* finished playlists, so `--add-exclude` refuses them.
 - **`audio_policy`**: opts into audio-content analysis (see `audio-analysis.md`). Omit it
   entirely, and no audio work happens. A segment entry may also carry `"arc": "rising"` or
   `"falling"` for the intensity-arc check, and `"arousal_range": [lo, hi]`, which only

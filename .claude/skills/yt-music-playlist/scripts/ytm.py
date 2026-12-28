@@ -481,6 +481,22 @@ def get_excluded_playlist_tracks(client, exclude_dir: Path | str) -> UsedTracks:
     return used
 
 
+# --- Candidate pools (playlists to draw tracks from, kept beside the exclude lists) ---
+
+def _candidate_pools_file(pools_dir: Path | str) -> Path:
+    return Path(pools_dir) / "candidate-playlists.json"
+
+
+def load_candidate_pools(pools_dir: Path | str) -> list[dict[str, str]]:
+    f = _candidate_pools_file(pools_dir)
+    return json.loads(f.read_text()) if f.exists() else []
+
+
+def save_candidate_pools(pools_dir: Path | str, entries: list[dict[str, str]]) -> None:
+    Path(pools_dir).mkdir(parents=True, exist_ok=True)
+    _candidate_pools_file(pools_dir).write_text(json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
+
+
 # --- Permanent per-track exclusion list (tracks banned regardless of playlist) ---
 
 def load_exclude_tracks(exclude_dir: Path | str) -> list[dict[str, Any]]:

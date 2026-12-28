@@ -69,6 +69,11 @@ Usage:
     python3 build_playlist.py --exclude-dir DIR --list-exclude-tracks
     python3 build_playlist.py --exclude-dir DIR --finalize PLxxxx
 
+    # Candidate pools (playlists to draw tracks from), kept beside the exclude lists:
+    python3 build_playlist.py --protocol protocol.json --list-pools
+    python3 build_playlist.py --protocol protocol.json --add-pool PLxxxx --note "what's in it"
+    python3 build_playlist.py --protocol protocol.json --remove-pool PLxxxx
+
     # Unavailable (removed/blocked) tracks:
     python3 build_playlist.py --check-availability PLxxxx [PLyyyy ...]
     python3 build_playlist.py --protocol protocol.json --check-availability    # pools + finished playlists
@@ -113,6 +118,7 @@ from ytm import (
     get_used_tracks,
     get_writer,
     is_likely_vocal_title,
+    load_candidate_pools,
     load_exclude_list,
     load_exclude_tracks,
     lookup_videos,
@@ -124,6 +130,7 @@ from ytm import (
     progress,
     remove_from_exclude_list,
     resolve_entry,
+    save_candidate_pools,
 )
 from sync_ops import apply_ops, describe, plan_sync_ops
 from youtube_api import (
@@ -340,7 +347,70 @@ def _verify_order(writer, playlist_id: str, target: list[str]) -> bool:
     return False
 
 
-def cmd_add_exclude(client, exclude_dir: str, playlist_ids: list[str]) -> int:
+def candidate_pools(protocol: dict, exclude_dir: str | None) -> list[dict]:
+    """The playlists to draw tracks from: those saved with --add-pool beside
+    the exclude lists, plus any in the protocol's "candidate_playlists"."""
+    pools = {p["id"]: p for p in protocol.get("candidate_playlists") or []}
+    pools.update((p["id"], p) for p in (load_candidate_pools(exclude_dir) if exclude_dir else []))
+    return list(pools.values())
+
+
+def cmd_list_pools(pools: list[dict]) -> int:
+    for p in pools:
+        print(f"{p['id']}  {p.get('name', '?')}" + (f"\n    {p['note']}" if p.get("note") else ""))
+    print(f"{len(pools)} candidate pool(s).")
+    return 0
+
+
+def cmd_add_pool(client, exclude_dir: str, playlist_ids: list[str], note: str | None) -> int:
+    """Save pools, or update the name and note of ones already saved. A
+    playlist in the exclude-list is refused: its tracks can't be reused."""
+    pools = {p["id"]: p for p in load_candidate_pools(exclude_dir)}
+    excluded = {e["id"] for e in load_exclude_list(exclude_dir)}
+    refused = 0
+    for pid in playlist_ids:
+        if pid in excluded:
+            print(f"NOT ADDED: {pid} is in the exclude-list, so none of its tracks can be used "
+                  "(--remove-exclude it first if that's a mistake)")
+            refused += 1
+            continue
+        entry = {**pools.get(pid, {}), "id": pid, "name": client.get_playlist(pid, limit=1).get("title", pid)}
+        if note:
+            entry["note"] = note
+        print(f"{'Updated' if pid in pools else 'Added'} candidate pool: {pid} ({entry['name']!r})")
+        pools[pid] = entry
+    if refused < len(playlist_ids):
+        save_candidate_pools(exclude_dir, list(pools.values()))
+        print("To have its tracks analysed at home: analyze_tracks.py --queue --pools --protocol PROTOCOL_JSON. "
+              "Then datarepo.sh save.")
+    return 2 if refused else 0
+
+
+def cmd_remove_pool(exclude_dir: str, protocol: dict, playlist_ids: list[str]) -> int:
+    saved = load_candidate_pools(exclude_dir)
+    kept = [p for p in saved if p["id"] not in playlist_ids]
+    if len(kept) < len(saved):
+        save_candidate_pools(exclude_dir, kept)
+    missing = 0
+    fixed = {p["id"] for p in protocol.get("candidate_playlists") or []}
+    for pid in playlist_ids:
+        if pid in fixed:
+            print(f"{pid} is in the protocol's candidate_playlists; remove it there")
+            missing += 1
+        elif any(p["id"] == pid for p in saved):
+            print(f"Removed candidate pool: {pid} (the playlist itself is unchanged)")
+        else:
+            print(f"Not a candidate pool: {pid}")
+            missing += 1
+    return 2 if missing else 0
+
+
+def cmd_add_exclude(client, exclude_dir: str, playlist_ids: list[str], pool_ids: set[str] = frozenset()) -> int:
+    pools = [pid for pid in playlist_ids if pid in pool_ids]
+    if pools:
+        print(f"Refusing: {', '.join(pools)} is a candidate pool, and excluding it would ban the tracks set "
+              "aside to use (--remove-pool it first if it isn't one any more). Nothing was added.", file=sys.stderr)
+        return 2
     for pid in playlist_ids:
         playlist = client.get_playlist(pid, limit=1)
         name = playlist.get("title", pid)
@@ -1072,9 +1142,9 @@ def _read_playlist(client, playlist_id: str) -> dict | None:
 
 def default_availability_targets(protocol: dict, exclude_dir: str | None) -> tuple[list[str], list[str]]:
     """(candidate pool ids, finished playlist ids) a protocol cares about:
-    its "candidate_playlists" and, with no-reuse tracking on, the
-    exclude-list's finished playlists."""
-    pools = [p["id"] for p in protocol.get("candidate_playlists") or []]
+    candidate_pools() and, with no-reuse tracking on, the exclude-list's
+    finished playlists."""
+    pools = [p["id"] for p in candidate_pools(protocol, exclude_dir)]
     finished = [e["id"] for e in load_exclude_list(exclude_dir)] if exclude_dir else []
     return pools, [f for f in finished if f not in pools]
 
@@ -1140,6 +1210,10 @@ def main() -> int:
     parser.add_argument("--list-playlists", action="store_true", help="list library playlists as JSON, then exit")
     parser.add_argument("--add-exclude", nargs="+", metavar="PLAYLIST_ID", help="finalize playlist id(s) by adding them to the exclude-list, then exit")
     parser.add_argument("--remove-exclude", nargs="+", metavar="PLAYLIST_ID", help="remove playlist id(s) from the exclude-list, then exit")
+    parser.add_argument("--list-pools", action="store_true", help="list the candidate pools (playlists to draw tracks from) with their notes, then exit")
+    parser.add_argument("--add-pool", nargs="+", metavar="PLAYLIST_ID", help="save playlist id(s) as candidate pools beside the exclude lists, then exit; repeat it to refresh a pool's name or note")
+    parser.add_argument("--note", help="with --add-pool: what's in the pool and how to use it")
+    parser.add_argument("--remove-pool", nargs="+", metavar="PLAYLIST_ID", help="forget candidate pool(s), then exit; the playlists themselves aren't changed")
     parser.add_argument("--add-exclude-track", nargs="+", metavar="TRACK", help='resolve and permanently exclude track(s): "Artist - Title" queries or videoIds')
     parser.add_argument("--list-exclude-tracks", action="store_true", help="print the permanent track exclude-list, then exit")
     parser.add_argument("--exclude-dir", metavar="DIR", help="directory holding this consumer's exclude-playlists.json / exclude-tracks.json; overrides a --protocol's own \"exclude_dir\" if both are given")
@@ -1153,8 +1227,8 @@ def main() -> int:
     parser.add_argument("--show", metavar="PLAYLIST_ID", help="print a live playlist's current timeline (with videoIds), then exit")
     parser.add_argument("--sync", metavar="PLAYLIST_ID", help="reconcile a live, not-yet-finalized playlist to --plan with the fewest edits (a dry-run lists them and their quota cost)")
     parser.add_argument("--full-replace", action="store_true", help="with --sync: add all the plan's tracks, then remove the old ones (the old algorithm; costs ~50 Data API units per track removed and added)")
-    parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the protocol's candidate_playlists plus the exclude-list's finished playlists")
-    parser.add_argument("--prune-unavailable", nargs="*", metavar="PLAYLIST_ID", help="remove unavailable tracks (honors --dry-run); with no ids, prunes the protocol's candidate_playlists only")
+    parser.add_argument("--check-availability", nargs="*", metavar="PLAYLIST_ID", help="report tracks YouTube Music marks unavailable; with no ids, checks the candidate pools plus the exclude-list's finished playlists")
+    parser.add_argument("--prune-unavailable", nargs="*", metavar="PLAYLIST_ID", help="remove unavailable tracks (honors --dry-run); with no ids, prunes the candidate pools only")
     parser.add_argument("--finalize", metavar="PLAYLIST_ID", help="record a playlist's tracks as used so they won't be reused in future runs, then exit")
     args = parse_args_with_video_ids(parser)
 
@@ -1163,17 +1237,20 @@ def main() -> int:
     if not any([
         args.list_playlists, args.add_exclude, args.remove_exclude, args.add_exclude_track,
         args.list_exclude_tracks, args.plan, args.show, args.sync, args.finalize, checking, pruning,
+        args.list_pools, args.add_pool, args.remove_pool,
     ]):
         parser.error(
             "one of --list-playlists, --add-exclude, --remove-exclude, --add-exclude-track, "
             "--list-exclude-tracks, --plan, --show, --sync, --finalize, --check-availability, "
-            "or --prune-unavailable is required"
+            "--prune-unavailable, --list-pools, --add-pool, or --remove-pool is required"
         )
     if args.sync and not args.plan:
         parser.error("--sync requires --plan")
+    if args.note and not args.add_pool:
+        parser.error("--note goes with --add-pool")
 
     try:
-        for name in ("add_exclude", "remove_exclude", "check_availability", "prune_unavailable"):
+        for name in ("add_exclude", "remove_exclude", "check_availability", "prune_unavailable", "add_pool", "remove_pool"):
             if getattr(args, name):
                 setattr(args, name, [parse_playlist_id(p) for p in getattr(args, name)])
         for name in ("finalize", "sync", "show"):
@@ -1184,7 +1261,7 @@ def main() -> int:
 
     protocol = load_protocol(args.protocol)
     exclude_dir, exclude_source = resolve_exclude_dir(args.exclude_dir, protocol, args.protocol)
-    if exclude_dir and (args.plan or args.list_exclude_tracks):
+    if exclude_dir and (args.plan or args.list_exclude_tracks or args.list_pools):
         print(f"exclude lists: {exclude_dir} ({exclude_source})", file=sys.stderr)
 
     # In the cloud, a protocol's legacy exclude_dir is an empty per-machine
@@ -1192,7 +1269,8 @@ def main() -> int:
     # edit would be lost with the VM.
     if in_cloud() and ytm.data_root() is None and exclude_source == "legacy":
         writes = (args.plan and not args.dry_run) or any([
-            args.add_exclude, args.remove_exclude, args.add_exclude_track, args.finalize])
+            args.add_exclude, args.remove_exclude, args.add_exclude_track, args.finalize,
+            args.add_pool, args.remove_pool])
         if writes:
             print(f"Refusing: {CLOUD_NO_DATA_ROOT}. Start the session with both repositories, or set "
                   "YTM_DATA_ROOT; see references/cloud.md. Dry-runs still work.", file=sys.stderr)
@@ -1202,7 +1280,7 @@ def main() -> int:
 
     needs_exclude_dir = any([
         args.add_exclude, args.remove_exclude, args.add_exclude_track, args.list_exclude_tracks,
-        args.finalize,
+        args.finalize, args.add_pool, args.remove_pool,
     ])
     if needs_exclude_dir and not exclude_dir:
         parser.error("no exclude-dir available for this command -- pass --exclude-dir, or use --protocol pointing at a config with its own \"exclude_dir\"")
@@ -1214,7 +1292,14 @@ def main() -> int:
     if args.list_playlists:
         return cmd_list_playlists()
     if args.add_exclude:
-        return cmd_add_exclude(client, exclude_dir, args.add_exclude)
+        return cmd_add_exclude(client, exclude_dir, args.add_exclude,
+                               {p["id"] for p in candidate_pools(protocol, exclude_dir)})
+    if args.list_pools:
+        return cmd_list_pools(candidate_pools(protocol, exclude_dir))
+    if args.add_pool:
+        return cmd_add_pool(client, exclude_dir, args.add_pool, args.note)
+    if args.remove_pool:
+        return cmd_remove_pool(exclude_dir, protocol, args.remove_pool)
     if args.remove_exclude:
         return cmd_remove_exclude(exclude_dir, args.remove_exclude)
     if args.add_exclude_track:
@@ -1226,12 +1311,12 @@ def main() -> int:
             return cmd_check_availability(client, [], args.check_availability)
         pools, finished = default_availability_targets(protocol, exclude_dir)
         if not pools and not finished:
-            parser.error("--check-availability without ids needs a --protocol with candidate_playlists and/or an exclude-dir")
+            parser.error("--check-availability without ids needs candidate pools (--add-pool) or finished playlists, from a --protocol or --exclude-dir")
         return cmd_check_availability(client, pools, finished)
     if pruning:
-        ids = args.prune_unavailable or [p["id"] for p in protocol.get("candidate_playlists") or []]
+        ids = args.prune_unavailable or [p["id"] for p in candidate_pools(protocol, exclude_dir)]
         if not ids:
-            parser.error("--prune-unavailable without ids needs a --protocol with candidate_playlists")
+            parser.error("--prune-unavailable without ids needs candidate pools; add one with --add-pool")
         return cmd_prune_unavailable(client, ids, args.dry_run)
     if args.show:
         return cmd_show(client, args.show)
